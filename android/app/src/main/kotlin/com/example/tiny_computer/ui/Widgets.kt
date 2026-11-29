@@ -250,11 +250,11 @@ fun InfoRow(label: String, value: String) {
 
 /** Tombol kecil bergaya kunci (keypad terminal, Ctrl+C, dst). */
 @Composable
-fun KeyChip(label: String, selected: Boolean = false, onClick: () -> Unit) {
+fun KeyChip(label: String, selected: Boolean = false, modifier: Modifier = Modifier, onClick: () -> Unit) {
     val pal = LocalPalette.current
     val shape = RoundedCornerShape(9.dp)
     Box(
-        Modifier.heightIn(min = 38.dp).clip(shape)
+        modifier.heightIn(min = 38.dp).clip(shape)
             .background(if (selected) pal.signal.copy(alpha = 0.22f) else pal.surfaceVariant, shape)
             .border(1.dp, if (selected) pal.signal else pal.line2, shape)
             .clickableNoRipple(onClick).padding(horizontal = 14.dp),

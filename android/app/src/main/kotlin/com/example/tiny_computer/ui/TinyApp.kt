@@ -47,7 +47,6 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Computer
-import androidx.compose.material.icons.filled.DesktopWindows
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Settings
 import androidx.compose.material.icons.filled.Store
@@ -55,7 +54,6 @@ import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
-import androidx.compose.material3.FloatingActionButton
 import androidx.compose.material3.Icon
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.NavigationBar
@@ -273,26 +271,7 @@ fun TinyApp() {
             page, { page = it; showSettings = false }, requestDesktop, requestApp, { showSettings = true },
             phase == Startup.Phase.DONE, showSettings, { showSettings = false },
         )
-        // tombol mengambang kembali ke desktop: hanya saat desktop sudah jalan, dan tidak saat memasang AppImage
-        if (phase == Startup.Phase.DONE && Launcher.guiStarted && AppImageInstaller.watching == null && AppImageInstaller.removing == null && !FlatpakManager.setupWatching) {
-            BackToDesktopButton(openDesktop)
-        }
         if (phase == Startup.Phase.RUNNING || phase == Startup.Phase.FAILED) StartupOverlay(onClose = { Startup.dismiss() })
-    }
-}
-
-/** Tombol mengambang di pojok kanan atas: membuka lagi layar desktop yang sedang berjalan. */
-@Composable
-private fun BackToDesktopButton(onClick: () -> Unit) {
-    val pal = LocalPalette.current
-    Box(
-        Modifier.fillMaxSize().windowInsetsPadding(WindowInsets.safeDrawing).padding(16.dp),
-        contentAlignment = Alignment.TopEnd,
-    ) {
-        FloatingActionButton(
-            onClick = onClick, containerColor = pal.signal, contentColor = pal.onSignal,
-            modifier = Modifier.size(52.dp),
-        ) { Icon(Icons.Filled.DesktopWindows, stringResource(R.string.tc_fab_back_desktop)) }
     }
 }
 
@@ -554,11 +533,8 @@ private fun SettingsPage() {
 private fun TerminalGate() {
     val ctx = LocalContext.current
     val noSystem = Startup.needsImport(ctx)
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-        ScreenTitle(
-            stringResource(R.string.tc_nav_terminal),
-            stringResource(if (noSystem) R.string.tc_start_terminal_hint_nosystem else R.string.tc_start_terminal_hint),
-        )
+    val hint = stringResource(if (noSystem) R.string.tc_start_terminal_hint_nosystem else R.string.tc_start_terminal_hint)
+    val actions: @Composable () -> Unit = {
         StartupNotice()
         // tombol kecil di kiri atas (seperti Open desktop di Beranda), bukan lagi selebar layar
         Row(
@@ -573,5 +549,27 @@ private fun TerminalGate() {
                 Modifier.weight(1f, fill = false), primary = noSystem,
             ) { Startup.beginHostTerminal(ctx) }
         }
+    }
+    if (isLandscape()) {
+        // lanskap: judul + keterangan di kartu kiri, tombol di kartu kanan (bingkai sama dengan Pengaturan dan Controller)
+        LandscapeSplitPanels(
+            rail = {
+                Text(
+                    stringResource(R.string.tc_nav_terminal), style = MaterialTheme.typography.titleLarge,
+                    fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface,
+                    modifier = Modifier.padding(8.dp),
+                )
+                Text(
+                    hint, style = MaterialTheme.typography.bodySmall, color = MaterialTheme.colorScheme.onSurfaceVariant,
+                    modifier = Modifier.padding(horizontal = 8.dp),
+                )
+            },
+            content = { Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(top = 8.dp, bottom = 24.dp)) { actions() } },
+        )
+        return
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+        ScreenTitle(stringResource(R.string.tc_nav_terminal), hint)
+        actions()
     }
 }

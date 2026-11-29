@@ -2,6 +2,7 @@ package com.example.tiny_computer.ui
 
 import android.content.Context
 import android.view.inputmethod.InputMethodManager
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
@@ -13,9 +14,12 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.FilterChip
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -52,7 +56,11 @@ private val KEYS = listOf(
     Key("F9", "\u001b[20~"), Key("F10", "\u001b[21~"), Key("F11", "\u001b[23~"), Key("F12", "\u001b[24~"),
 )
 
-/** Terminal (logika sama: shell /system/bin/sh menjalankan proot) + keypad + perintah cepat. */
+/**
+ * Terminal (logika sama: shell /system/bin/sh menjalankan proot) + keypad + perintah cepat.
+ * Teks terminal dibungkus kartu membulat berbingkai (bukan lagi seluruh area halaman); baris keypad tetap di bawah
+ * kartu, di potret maupun lanskap, dan mengikuti saklar keypad di Pengaturan.
+ */
 @Composable
 fun TerminalScreen() {
     val ctx = LocalContext.current
@@ -62,11 +70,14 @@ fun TerminalScreen() {
     var alt by remember { mutableStateOf(TermModifiers.alt) }
     var showCommands by remember { mutableStateOf(false) }
     var fontPx by remember { mutableStateOf((14f * Cfg.termFontScale.toFloat() * ctx.resources.displayMetrics.density).toInt()) }
+    val pal = LocalPalette.current
+    val land = isLandscape()
+    val panel = RoundedCornerShape(15.dp)
 
-    // imePadding: saat papan ketik muncul, terminal + baris tombol naik di atasnya sehingga baris yang diketik tidak tertutup
-    Column(Modifier.fillMaxSize().background(LocalPalette.current.background).imePadding()) {
+    // teks terminal (TerminalView Termux); satu definisi dipakai potret dan lanskap
+    val termText: @Composable (Modifier) -> Unit = { mod ->
         AndroidView(
-            modifier = Modifier.weight(1f).fillMaxWidth(),
+            modifier = mod,
             factory = { c ->
                 TerminalView(c, null).also { v ->
                     val scroller = TerminalScroller(v)
@@ -97,7 +108,15 @@ fun TerminalScreen() {
             // datang dari TermSession.onTextChanged.
             update = { },
         )
-        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 6.dp, vertical = 4.dp),
+    }
+
+    // imePadding: saat papan ketik muncul, kartu terminal + baris tombol naik di atasnya sehingga baris yang diketik tidak tertutup
+    Column(Modifier.fillMaxSize().background(pal.background).imePadding()) {
+        Surface(
+            Modifier.weight(1f).fillMaxWidth().padding(start = if (land) 16.dp else 10.dp, end = if (land) 16.dp else 10.dp, top = 10.dp, bottom = 2.dp),
+            shape = panel, color = MaterialTheme.colorScheme.surface, border = BorderStroke(1.dp, pal.line),
+        ) { termText(Modifier.fillMaxSize().padding(6.dp)) }
+        Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = if (land) 12.dp else 6.dp, vertical = 4.dp),
             horizontalArrangement = Arrangement.spacedBy(4.dp)) {
             if (Cfg.isTerminalCommandsEnabled) {
                 KeyChip("Ctrl", ctrl) { TermModifiers.ctrl = !TermModifiers.ctrl; ctrl = TermModifiers.ctrl }

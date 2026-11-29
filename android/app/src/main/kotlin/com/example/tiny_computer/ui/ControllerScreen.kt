@@ -5,6 +5,7 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
@@ -199,6 +200,10 @@ fun ControllerScreen() {
                 DeckSliderRow(stringResource(R.string.tc_ctrl_trackpad_speed), null, trackpadSpeed, 1..10) { trackpadSpeed = it }
             }
         }
+    }
+
+    // grup Layout dipisah dari perilaku supaya lanskap lebar bisa menyeimbangkan dua kolom
+    val layoutGroup: @Composable () -> Unit = {
         DeckGroup(stringResource(R.string.ctrl_layout)) {
             DeckRow(
                 stringResource(R.string.ctrl_layout),
@@ -245,16 +250,35 @@ fun ControllerScreen() {
             stringResource(R.string.tc_ctrl_title), rail, tab, { tab = it; if (it == 0) winPad = null },
             railSubtitle = stringResource(R.string.tc_ctrl_title_hint),
         ) {
-            if (tab == 0) {
-                Row(Modifier.fillMaxWidth()) {
-                    Column(Modifier.weight(1f)) { basics() }
-                    Column(Modifier.weight(1f)) { behaviour() }
-                }
-            } else {
-                Row(Modifier.fillMaxWidth()) {
-                    Column(Modifier.weight(1f)) { winlator() }
-                    Column(Modifier.weight(1f)) {
-                        if (openPad != null) androidx.compose.runtime.key(openPad) {
+            // panel kanan hanya selebar layar dikurangi rel navigasi dan rel tab: dua kolom baru dipakai bila benar-benar lebar,
+            // kalau tidak satu kolom penuh (dulu dua kolom sempit: label terpotong, tombol tertekan, area kanan kosong)
+            BoxWithConstraints(Modifier.fillMaxWidth()) {
+                val wide = maxWidth >= 720.dp
+                if (tab == 0) {
+                    if (wide) {
+                        Row(Modifier.fillMaxWidth()) {
+                            Column(Modifier.weight(1f)) { basics(); layoutGroup() }
+                            Column(Modifier.weight(1f)) { behaviour() }
+                        }
+                    } else {
+                        Column(Modifier.fillMaxWidth()) { basics(); behaviour(); layoutGroup() }
+                    }
+                } else if (wide) {
+                    Row(Modifier.fillMaxWidth()) {
+                        Column(Modifier.weight(1f)) { winlator() }
+                        Column(Modifier.weight(1f)) {
+                            if (openPad != null) androidx.compose.runtime.key(openPad) {
+                                WinlatorControlsPage(openPad, onBack = { winPad = null }, embedded = true)
+                            }
+                        }
+                    }
+                } else if (openPad == null) {
+                    Column(Modifier.fillMaxWidth()) { winlator() }
+                } else {
+                    // sempit: penetapan tombol menggantikan daftar di panel yang sama (tombol Back sistem juga menutupnya)
+                    Column(Modifier.fillMaxWidth()) {
+                        DeckButton(stringResource(R.string.ctrl_back), Modifier.padding(horizontal = 16.dp, vertical = 8.dp), primary = false) { winPad = null }
+                        androidx.compose.runtime.key(openPad) {
                             WinlatorControlsPage(openPad, onBack = { winPad = null }, embedded = true)
                         }
                     }
@@ -276,6 +300,7 @@ fun ControllerScreen() {
         if (tab == 0) {
             basics()
             behaviour()
+            layoutGroup()
         } else {
             winlator()
         }
