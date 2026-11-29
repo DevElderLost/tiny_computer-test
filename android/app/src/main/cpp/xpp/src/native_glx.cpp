@@ -130,10 +130,23 @@ void XClient::ProcGLX() {
         screen(word(4)); std::vector<u32> values;
         // Java GLXExtension advertises 44 attribute/value pairs per FBConfig,
         // including 16 reserved pairs; some Wine/Mesa paths parse the full set.
-        constexpr size_t kAttribsPerConfig = 44;
+        // libGL Gladio (build Winlator) menyimpan tiap FBConfig di struct tetap 132 byte (16 pasang key/value + jumlah),
+        // jadi 44 pasang menimpa memori di luar tabel dan membuat klien crash (segfault di glXGetFBConfigs). Selama
+        // Gladio aktif balasan dibatasi 16 pasang berisi atribut yang dipakai aplikasi GL.
+        const bool gladio = gladioActive();
+        const size_t kAttribsPerConfig = gladio ? 16 : 44;
         values.reserve(std::size(configs) * kAttribsPerConfig * 2);
         for (u32 i = 0; i < std::size(configs); ++i) {
             const auto& c = configs[i];
+            if (gladio) {
+                const u32 compact[] = {
+                    0x800b,server.GetRootVisual()->id, 0x8013,i+1, 0x8010,3, 0x8011,1, 0x8012,1,
+                    5,c.doubleBuffer, 2,32, 8,8, 9,8, 10,8, 11,8, 12,c.depth, 13,c.stencil,
+                    3,0, 0x22,0x8002, 0x23,0x8000};
+                static_assert(std::size(compact) == 16 * 2);
+                values.insert(values.end(), std::begin(compact), std::end(compact));
+                continue;
+            }
             const u32 pairs[] = {
                 0x800b,server.GetRootVisual()->id, 0x8013,i+1, 0x8012,1, 4,1, 0x8011,1,
                 5,c.doubleBuffer, 6,0, 2,32, 3,0, 7,0, 8,8, 9,8, 10,8, 11,8,
@@ -155,14 +168,17 @@ void XClient::ProcGLX() {
         if (end > request_size) throw BadLengthError(); return;
     }
     case 3: case 24: case 34: { // CreateContext / CreateNewContext / CreateContextAttribsARB
-        minimum(minor == 3 ? 24 : 28);
+        // glXCreateContext libGL Gladio mengirim 20 byte ([id][visual=0][screen][share]) tanpa byte isDirect, dan
+        // visual-nya selalu 0. Format standar (24 byte, visual root) tetap dipakai untuk klien lain.
+        const bool gladioCreate = minor == 3 && gladioActive();
+        minimum(minor == 3 ? (gladioCreate ? 20 : 24) : 28);
         const auto id = word(4); newID(id);
         u32 visual = server.GetRootVisual()->id, cfg = 1, share{};
         u32 major = 1, minorVersion = 0, flags = 0, profile = 1;
         bool direct{};
         if (minor == 3) {
-            if (word(8) != visual) throw BadValueError(word(8));
-            screen(word(12)); share = word(16); direct = request_buffer[20] != 0;
+            if (!gladioCreate && word(8) != visual) throw BadValueError(word(8));
+            screen(word(12)); share = word(16); direct = gladioCreate || (request_size > 20 && request_buffer[20] != 0);
         } else {
             cfg = word(8); (void)config(cfg); screen(word(12));
             if (minor == 24) {
