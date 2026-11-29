@@ -85,12 +85,49 @@ class GladioRenderer private constructor() {
 
         @Volatile private var instance: GladioRenderer? = null
 
-        /** Salin libGL Gladio ke rootfs kontainer aktif (hanya bila berbeda). */
+        /**
+         * libGL Gladio hasil build Winlator menanam path soket X server sebagai string tetap (`WINLATOR_X11_PATH`) dan
+         * membuka koneksi X sendiri ke path itu saat init. Di Tiny Computer path tersebut tidak ada, sehingga koneksi
+         * gagal diam-diam dan glXQueryExtension/glXQueryVersion mengembalikan 0, glXGetFBConfigs nil, glXCreateContext
+         * gagal. Soket X++ di dalam kontainer adalah /tmp/.X11-unix/X4 ([XppHost.socketFile]); string diganti di tempat
+         * (lebih pendek, sisanya diisi NUL) sehingga ukuran dan offset biner tidak berubah.
+         */
+        private const val WINLATOR_X11_PATH = "/data/data/com.winlator/files/rootfs/tmp/.X11-unix/X0"
+        private const val TINY_X11_PATH = "/tmp/.X11-unix/X4"
+
+        /** Mengembalikan salinan [raw] dengan path soket Winlator diganti path X++; [patched] diisi jumlah penggantian. */
+        internal fun patchGuest(raw: ByteArray, patched: IntArray? = null): ByteArray {
+            val from = WINLATOR_X11_PATH.toByteArray(Charsets.US_ASCII)
+            val to = TINY_X11_PATH.toByteArray(Charsets.US_ASCII)
+            val out = raw.copyOf()
+            var count = 0
+            var i = 0
+            val last = out.size - from.size - 1 // satu byte lagi untuk NUL penutup
+            while (i <= last) {
+                var hit = out[i] == from[0] && out[i + from.size] == 0.toByte()
+                var k = 1
+                while (hit && k < from.size) { if (out[i + k] != from[k]) hit = false; k++ }
+                if (hit) {
+                    to.copyInto(out, i)
+                    for (z in to.size..from.size) out[i + z] = 0
+                    count++
+                    i += from.size + 1
+                } else i++
+            }
+            if (patched != null && patched.isNotEmpty()) patched[0] = count
+            return out
+        }
+
+        /** Salin libGL Gladio (sudah dipatch path soketnya) ke rootfs kontainer aktif (hanya bila berbeda). */
         fun installGuest(ctx: Context) {
-            val bytes = ctx.assets.open("gladio/libGL.so.1").use { it.readBytes() }
+            val raw = ctx.assets.open("gladio/libGL.so.1").use { it.readBytes() }
+            val count = IntArray(1)
+            val bytes = patchGuest(raw, count)
             val dest = File(TinyEnv.containerDir(), "usr/lib/gladio/libGL.so.1")
             if (dest.isFile && dest.length() == bytes.size.toLong() && dest.readBytes().contentEquals(bytes)) return
             dest.parentFile?.mkdirs(); dest.writeBytes(bytes); dest.setReadable(true, false)
+            VortekRenderer.vlog("gladio: libGL guest dipasang, path soket X diganti ke $TINY_X11_PATH (${count[0]}x)")
+            if (count[0] == 0) Log.w(TAG, "path soket Winlator tidak ditemukan di libGL Gladio; biner mungkin berbeda")
         }
 
         @Synchronized fun ensureStarted(ctx: Context): Boolean {
