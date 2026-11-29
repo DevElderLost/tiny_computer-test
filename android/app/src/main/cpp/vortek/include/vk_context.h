@@ -37,6 +37,7 @@ typedef struct VkContext {
     VkResult status;
 
     int graphicsQueueIndex;
+    pthread_mutex_t queueMutex; // serialkan vkQueueSubmit lintas thread (acquire thread vs request thread)
 
     TextureDecoder* textureDecoder;
     ShaderInspector* shaderInspector;

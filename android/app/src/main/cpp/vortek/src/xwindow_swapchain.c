@@ -358,7 +358,9 @@ static void acquireNextImageThread(void* param) {
             submitInfo.signalSemaphoreCount = 1;
         }
 
+        pthread_mutex_lock(&req->context->queueMutex);
         vulkanWrapper.vkQueueSubmit(req->swapchain->queue, 1, &submitInfo, req->fence);
+        pthread_mutex_unlock(&req->context->queueMutex);
     }
 
 #ifdef VORTEK_LEGACY_ICD
@@ -427,7 +429,22 @@ void XWindowSwapchain_presentImage(XWindowSwapchain* swapchain, VkContext* conte
     submitInfo.waitSemaphoreCount = waitSemaphoreCount;
     submitInfo.pWaitSemaphores = waitSemaphores;
 
-    vulkanWrapper.vkQueueSubmit(swapchain->queue, 1, &submitInfo, swapchainImage->fence);
+    // pWaitDstStageMask WAJIB non-NULL bila waitSemaphoreCount > 0 (spesifikasi Vulkan).
+    // Driver proprietary Adreno membiarkan NULL, tetapi Turnip (Mesa vk_queue) membaca
+    // pWaitDstStageMask[i] -> SIGSEGV tepat setelah present #1, mematikan seluruh app
+    // karena Vortek berjalan di dalam proses yang sama.
+    VkPipelineStageFlags waitStages[waitSemaphoreCount > 0 ? waitSemaphoreCount : 1];
+    for (uint32_t i = 0; i < waitSemaphoreCount; i++) waitStages[i] = VK_PIPELINE_STAGE_TRANSFER_BIT;
+    submitInfo.pWaitDstStageMask = waitSemaphoreCount > 0 ? waitStages : NULL;
+
+    // Fence per-image dibuat SIGNALED; harus di-reset sebelum dipakai lagi di submit.
+    // Aman: acquire hanya memberikan image bila fence-nya sudah signaled.
+    vulkanWrapper.vkResetFences(swapchain->device, 1, &swapchainImage->fence);
+
+    pthread_mutex_lock(&context->queueMutex);
+    VkResult submitResult = vulkanWrapper.vkQueueSubmit(swapchain->queue, 1, &submitInfo, swapchainImage->fence);
+    pthread_mutex_unlock(&context->queueMutex);
+    { static int submits = 0; submits++; if (submits <= 5 || submitResult != VK_SUCCESS) vortekLog("present: vkQueueSubmit #%d hasil=%d wait=%u", submits, (int)submitResult, waitSemaphoreCount); }
 
     (*swapchain->jmethods->env)->CallVoidMethod(swapchain->jmethods->env, swapchain->jmethods->obj,
                                                 swapchain->jmethods->updateWindowContent, swapchain->windowId);

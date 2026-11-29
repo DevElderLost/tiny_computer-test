@@ -141,6 +141,7 @@ VkContext* createVkContext(JNIEnv* env, jobject obj, int clientFd, jobject optio
     }
 
     pthread_mutex_init(&context->extraDataRequestsMutex, NULL);
+    pthread_mutex_init(&context->queueMutex, NULL);
 
     mp_init(&context->memoryPool, MEMORY_POOL_MAX_SIZE);
     context->threadPool = ThreadPool_init(THREAD_POOL_NUM_THREADS);
@@ -201,6 +202,7 @@ void destroyVkContext(JNIEnv* env, VkContext* context) {
 
     ArrayList_free(&context->extraDataRequests, true);
     pthread_mutex_destroy(&context->extraDataRequestsMutex);
+    pthread_mutex_destroy(&context->queueMutex);
 
     MEMFREE(context->memoryPool.data);
     free(context);

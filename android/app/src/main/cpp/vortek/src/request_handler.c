@@ -265,7 +265,9 @@ void vt_handle_vkQueueSubmit(VkContext* context) {
         if (clientWaiting && !(clientWaiting = false)) vt_send(context->clientRing, VK_SUCCESS, NULL, 0);
     }
 
+    pthread_mutex_lock(&context->queueMutex);
     VkResult result = vulkanWrapper.vkQueueSubmit(queue, submitCount, submits, fence);
+    pthread_mutex_unlock(&context->queueMutex);
     if (result == VK_ERROR_DEVICE_LOST) context->status = result;
 
     if (clientWaiting) vt_send(context->clientRing, result, NULL, 0);
