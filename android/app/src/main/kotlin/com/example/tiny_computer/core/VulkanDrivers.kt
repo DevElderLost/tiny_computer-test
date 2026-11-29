@@ -22,6 +22,9 @@ import java.util.zip.ZipInputStream
  *    terlihat dari guest lewat `--mount=/data`, jadi ICD-nya dibaca guest di path host yang sama.
  *  - Android (bionic, adrenotools): dimuat compositor aplikasi untuk menampilkan frame. Dipasang
  *    ke `files/graphics_driver/<id>/` (folder yang sama dengan yang dibaca [com.example.tiny_computer.display.TurnipLoader]).
+ *  - Vortek (bionic, adrenotools): driver host renderer Vortek. Diimpor TERPISAH lewat [importVortekDriver] ke
+ *    `files/vortek_drivers/<id>/`, tidak tercampur dengan driver Turnip compositor di atas: daftar, pilihan, dan
+ *    penghapusannya masing-masing, sehingga Vortek dan compositor tidak memakai driver yang sama.
  *
  * Yang bisa diimpor: zip satu driver (Linux atau Android, jenisnya dikenali dari isi: libc.so.6 =
  * glibc), zip bundel DroidDeck (`manifest.json` dengan dua bagian `android` + `linux`), dan
@@ -38,18 +41,32 @@ object VulkanDrivers {
 
     fun linuxRoot(ctx: Context) = File(ctx.filesDir, "linux_vulkan_drivers")
     fun androidRoot(ctx: Context) = File(ctx.filesDir, "graphics_driver")
+    fun vortekRoot(ctx: Context) = File(ctx.filesDir, "vortek_drivers")
 
     fun installedLinux(ctx: Context): List<String> =
         linuxRoot(ctx).listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") && isLinuxInstalled(ctx, it.name) }
             ?.map { it.name }?.sorted() ?: emptyList()
 
-    fun installedAndroid(ctx: Context): List<String> =
-        androidRoot(ctx).listFiles()?.filter { d ->
+    fun installedAndroid(ctx: Context): List<String> = installedAdrenotools(androidRoot(ctx))
+
+    /** Driver host Vortek hasil impor (folder `vortek_drivers`), terpisah dari [installedAndroid]. */
+    fun installedVortek(ctx: Context): List<String> = installedAdrenotools(vortekRoot(ctx))
+
+    private fun installedAdrenotools(root: File): List<String> =
+        root.listFiles()?.filter { d ->
             d.isDirectory && !d.name.startsWith(".") && runCatching {
                 val lib = JSONObject(File(d, META).readText()).optString("libraryName", "")
                 lib.isNotEmpty() && File(d, lib).isFile
             }.getOrDefault(false)
         }?.map { it.name }?.sorted() ?: emptyList()
+
+    /** Path absolut library driver Vortek [id], atau null (id kosong/tidak valid/hilang = libvulkan sistem). */
+    fun vortekLibrary(ctx: Context, id: String): String? {
+        if (!validId(id)) return null
+        val d = File(vortekRoot(ctx), id)
+        val lib = runCatching { JSONObject(File(d, META).readText()).optString("libraryName", "") }.getOrDefault("")
+        return File(d, lib).takeIf { lib.isNotEmpty() && it.isFile }?.absolutePath
+    }
 
     private fun validId(id: String) = id.isNotEmpty() && !id.contains('/') && !id.contains("..")
 
@@ -65,8 +82,12 @@ object VulkanDrivers {
         return if (isLinuxInstalled(ctx, id)) File(File(linuxRoot(ctx), id), ICD).absolutePath else null
     }
 
-    fun label(ctx: Context, id: String, linux: Boolean): String {
-        val meta = runCatching { JSONObject(File(File(if (linux) linuxRoot(ctx) else androidRoot(ctx), id), META).readText()) }.getOrNull()
+    fun label(ctx: Context, id: String, linux: Boolean): String = labelIn(if (linux) linuxRoot(ctx) else androidRoot(ctx), id)
+
+    fun vortekLabel(ctx: Context, id: String): String = labelIn(vortekRoot(ctx), id)
+
+    private fun labelIn(root: File, id: String): String {
+        val meta = runCatching { JSONObject(File(File(root, id), META).readText()) }.getOrNull()
         val name = meta?.optString("name", "").orEmpty().ifEmpty { id }
         val ver = meta?.optString("driverVersion", "").orEmpty()
         return if (ver.isEmpty() || name.contains(ver)) name else "$name $ver"
@@ -82,6 +103,12 @@ object VulkanDrivers {
         if (!validId(id)) return
         File(androidRoot(ctx), id).deleteRecursively()
         if (Cfg.androidDriver == id) Cfg.androidDriver = ""
+    }
+
+    fun removeVortek(ctx: Context, id: String) {
+        if (!validId(id)) return
+        File(vortekRoot(ctx), id).deleteRecursively()
+        if (Cfg.vortekDriver == id) Cfg.vortekDriver = ""
     }
 
     fun displayName(ctx: Context, uri: Uri): String =
@@ -129,6 +156,32 @@ object VulkanDrivers {
             }
             Log.i(TAG, "diimpor $name: linux=$linuxId android=$androidId")
             return Result(linuxId, androidId)
+        } finally {
+            stage.deleteRecursively()
+        }
+    }
+
+    /**
+     * Pasang driver Vortek (adrenotools, bionic aarch64: meta.json + libraryName) dari [uri] ke `vortek_drivers`,
+     * TERPISAH dari [importDriver] (Turnip compositor/Linux). Mengembalikan id; melempar [IllegalArgumentException]
+     * bila isinya bukan driver adrenotools, [IOException] bila gagal baca. Bundel DroidDeck: hanya bagian Android yang dipakai.
+     */
+    fun importVortekDriver(ctx: Context, uri: Uri): String {
+        val name = displayName(ctx, uri)
+        val stage = File(ctx.cacheDir, "drv-${System.nanoTime()}")
+        try {
+            stage.mkdirs()
+            extract(ctx, uri, name, stage)
+            val manifest = File(stage, "manifest.json").takeIf { it.isFile }
+                ?.let { runCatching { JSONObject(it.readText()) }.getOrNull() }
+            val aPath = manifest?.optJSONObject("drivers")?.optJSONObject("android")?.optString("path").orEmpty()
+            val title = manifest?.optString("package").orEmpty().ifEmpty { name }
+            val dirs = if (aPath.isNotEmpty()) listOf(safeDir(stage, aPath))
+            else stage.walkTopDown().filter { it.isDirectory && File(it, META).isFile }.toList()
+            var id: String? = null
+            for (d in dirs) { id = installAndroid(ctx, d, title, vortekRoot(ctx)); if (id != null) break }
+            Log.i(TAG, "driver Vortek diimpor $name: $id")
+            return id ?: throw IllegalArgumentException("Bukan driver Vortek yang dikenali. Butuh zip/tzst adrenotools (meta.json + libraryName, bionic aarch64).")
         } finally {
             stage.deleteRecursively()
         }
@@ -212,7 +265,7 @@ object VulkanDrivers {
 
     // ------------------------------------------------------------------ Android (bionic, adrenotools)
 
-    private fun installAndroid(ctx: Context, dir: File, displayName: String): String? {
+    private fun installAndroid(ctx: Context, dir: File, displayName: String, root: File = androidRoot(ctx)): String? {
         val metaFile = File(dir, META).takeIf { it.isFile } ?: return null
         val meta = runCatching { JSONObject(metaFile.readText()) }.getOrNull() ?: return null
         if (meta.optString("kind") == "linux-vulkan-icd") return null
@@ -221,7 +274,7 @@ object VulkanDrivers {
         val lib = File(dir, libName).takeIf { it.isFile } ?: return null
         if (!isAarch64Elf(lib) || containsAscii(lib, "libc.so.6")) return null
         val name = meta.optString("name", "").ifEmpty { displayName.removeSuffix(".zip").removeSuffix(".tzst").removeSuffix(".tar.zst") }
-        val root = androidRoot(ctx).apply { mkdirs() }
+        root.mkdirs()
         val id = uniqueId(root, sanitize(name))
         val tmp = File(root, ".tmp-${System.nanoTime()}").apply { mkdirs() }
         return try {

@@ -240,6 +240,9 @@
     <string name="tc_vortek_ext_choose">Choose</string>
     <string name="tc_vortek_ext_select_all">Select all</string>
     <string name="tc_vortek_ext_select_none">Select none</string>
+    <string name="tc_vortek_import">Import Vortek driver (.zip / .tzst)</string>
+    <string name="tc_vortek_import_hint">Adrenotools driver used only by Vortek, kept separate from the compositor Turnip driver. Applies on next launch.</string>
+    <string name="tc_vortek_remove">Remove selected Vortek driver</string>
     <string name="tc_vortek_driver">Vortek host driver</string>
     <string name="tc_vortek_driver_system">System (default)</string>
     <string name="tc_vortek_hint">Guest Vulkan calls run in the app process on the Android driver chosen below, separate from the compositor driver. Needs the X++ display server. Applies on next launch.</string>

@@ -54,7 +54,28 @@ fun DriverGroup() {
     var android by remember { mutableStateOf(VulkanDrivers.installedAndroid(ctx)) }
     var linuxSel by remember { mutableStateOf(Cfg.linuxDriver) }
     var androidSel by remember { mutableStateOf(Cfg.androidDriver) }
+    var vortekList by remember { mutableStateOf(VulkanDrivers.installedVortek(ctx)) }
+    var vortekSel by remember { mutableStateOf(Cfg.vortekDriver) }
     var busy by remember { mutableStateOf(false) }
+    var vortekBusy by remember { mutableStateOf(false) }
+
+    // impor Vortek terpisah dari impor Turnip: disimpan di vortek_drivers, tidak muncul di pilihan driver compositor
+    val vortekPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        vortekBusy = true
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { VulkanDrivers.importVortekDriver(ctx, uri) } }
+            vortekBusy = false
+            r.onSuccess { id ->
+                Cfg.vortekDriver = id; vortekSel = id
+                Cfg.vortekExtensions = "all" // daftar ekstensi milik driver sebelumnya tidak berlaku untuk driver baru
+                vortekList = VulkanDrivers.installedVortek(ctx)
+                Toast.makeText(ctx, ctx.getString(R.string.tc_drv_imported, VulkanDrivers.vortekLabel(ctx, id)), Toast.LENGTH_LONG).show()
+            }.onFailure {
+                Toast.makeText(ctx, ctx.getString(R.string.tc_drv_failed, it.message ?: it.javaClass.simpleName), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
 
     val picker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
         if (uri == null) return@rememberLauncherForActivityResult
@@ -84,13 +105,26 @@ fun DriverGroup() {
         DeckToggleRow(stringResource(R.string.tc_vortek), stringResource(R.string.tc_vortek_hint), vortek) { vortek = it; Cfg.vortek = it }
         var gladio by remember { mutableStateOf(Cfg.gladio) }
         DeckToggleRow(stringResource(R.string.tc_gladio), stringResource(R.string.tc_gladio_hint), gladio) { gladio = it; Cfg.gladio = it }
-        var vortekSel by remember { mutableStateOf(Cfg.vortekDriver) }
+        DeckActionRow(
+            stringResource(R.string.tc_vortek_import), stringResource(R.string.tc_vortek_import_hint),
+            stringResource(if (vortekBusy) R.string.tc_drv_importing else R.string.tc_btn_import),
+        ) { if (!vortekBusy) vortekPicker.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zstd", "*/*")) }
+        // hanya driver hasil impor Vortek; driver Turnip compositor tidak ikut (tidak berbagi driver)
+        val vortekCur = if (vortekSel in vortekList) vortekSel else ""
         DeckChoiceRow(
             stringResource(R.string.tc_vortek_driver), null,
-            listOf("" to stringResource(R.string.tc_vortek_driver_system)) + android.map { it to VulkanDrivers.label(ctx, it, false) },
-            if (vortekSel in android) vortekSel else "",
-        ) { vortekSel = it; Cfg.vortekDriver = it }
-        if (vortek) VortekSettings()
+            listOf("" to stringResource(R.string.tc_vortek_driver_system)) + vortekList.map { it to VulkanDrivers.vortekLabel(ctx, it) },
+            vortekCur,
+        ) {
+            if (it != vortekCur) Cfg.vortekExtensions = "all"
+            vortekSel = it; Cfg.vortekDriver = it
+        }
+        if (vortekCur.isNotEmpty()) {
+            DeckActionRow(stringResource(R.string.tc_vortek_remove), VulkanDrivers.vortekLabel(ctx, vortekCur), stringResource(R.string.tc_btn_remove)) {
+                VulkanDrivers.removeVortek(ctx, vortekCur); vortekSel = ""; Cfg.vortekExtensions = "all"; vortekList = VulkanDrivers.installedVortek(ctx)
+            }
+        }
+        if (vortek) VortekSettings(vortekCur)
 
         DeckChoiceRow(
             stringResource(R.string.tc_drv_linux), null,
@@ -119,7 +153,7 @@ fun DriverGroup() {
 
 /** Pengaturan renderer Vortek seperti dialog konfigurasi Vortek Winlator (kecuali Exposed Extensions); berlaku pada peluncuran berikutnya. */
 @Composable
-private fun VortekSettings() {
+private fun VortekSettings(driverId: String) {
     var ver by remember { mutableStateOf(Cfg.vortekVkVersion) }
     DeckChoiceRow(
         stringResource(R.string.tc_vortek_vk_version), null,
@@ -151,18 +185,24 @@ private fun VortekSettings() {
         stringResource(R.string.tc_vortek_image_cache), null,
         listOf(64, 128, 256, 512, 1024).map { it.toString() to "$it MB" }, cache,
     ) { cache = it; Cfg.vortekImageCache = it.toInt() }
-    VortekExtensionsRow()
+    VortekExtensionsRow(driverId)
 }
 
 /** Exposed Extensions: dialog centang ekstensi device Vulkan yang diekspos Vortek ke guest ("all" = semua). */
 @Composable
-private fun VortekExtensionsRow() {
+private fun VortekExtensionsRow(driverId: String) {
+    val ctx = LocalContext.current
     val colors = MaterialTheme.colorScheme
     val pal = LocalPalette.current
     var stored by remember { mutableStateOf(Cfg.vortekExtensions) }
     var exts by remember { mutableStateOf<List<String>?>(null) }
     var open by remember { mutableStateOf(false) }
-    LaunchedEffect(Unit) { exts = withContext(Dispatchers.IO) { VortekRenderer.deviceExtensions() } }
+    // daftar dibaca dari driver host terpilih dan dibaca ulang setiap driver berganti (dulu selalu libvulkan sistem, dibaca sekali)
+    LaunchedEffect(driverId) {
+        exts = null
+        exts = withContext(Dispatchers.IO) { VortekRenderer.deviceExtensions(ctx, driverId) }
+        stored = Cfg.vortekExtensions
+    }
     val list = exts
     val chosen = if (list == null || stored == "all") list?.size ?: 0 else stored.split(',').count { it in list }
     val summary = when {

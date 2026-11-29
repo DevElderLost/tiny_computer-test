@@ -43,9 +43,12 @@ static void* openVulkanLibrary(JNIEnv* env, jstring nativeLibraryDir, jstring li
     return libvulkan;
 }
 
-/* Daftar ekstensi device driver Vulkan sistem (padanan GPUHelper.vkGetDeviceExtensions Winlator), untuk pilihan Exposed Extensions. */
+/* Daftar ekstensi device driver host yang dipilih (adrenotools bila libvulkanPath ada, selain itu libvulkan sistem),
+   untuk pilihan Exposed Extensions; padanan GPUHelper.vkGetDeviceExtensions Winlator. */
 JNIEXPORT jobjectArray JNICALL
-Java_com_example_tiny_1computer_vortek_VortekRenderer_vkGetDeviceExtensions(JNIEnv *env, jclass clazz) {
+Java_com_example_tiny_1computer_vortek_VortekRenderer_vkGetDeviceExtensions(JNIEnv *env, jclass clazz,
+                                                                             jstring nativeLibraryDir,
+                                                                             jstring libvulkanPath) {
     VkInstanceCreateInfo createInfo = {0};
     createInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     VkExtensionProperties* properties = NULL;
@@ -53,7 +56,7 @@ Java_com_example_tiny_1computer_vortek_VortekRenderer_vkGetDeviceExtensions(JNIE
     VkInstance instance = VK_NULL_HANDLE;
     PFN_vkDestroyInstance destroyInstance = NULL;
 
-    void* libvulkan = dlopen(LIBVULKAN_PATH, RTLD_NOW | RTLD_LOCAL);
+    void* libvulkan = openVulkanLibrary(env, nativeLibraryDir, libvulkanPath);
     if (!libvulkan) goto done;
 
     PFN_vkCreateInstance createInstance = (PFN_vkCreateInstance)dlsym(libvulkan, "vkCreateInstance");

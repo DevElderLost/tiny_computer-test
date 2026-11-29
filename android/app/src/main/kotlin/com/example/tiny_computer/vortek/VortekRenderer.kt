@@ -8,7 +8,7 @@ import android.os.ParcelFileDescriptor
 import android.util.Log
 import com.example.tiny_computer.core.Cfg
 import com.example.tiny_computer.core.TinyEnv
-import com.example.tiny_computer.display.TurnipLoader
+import com.example.tiny_computer.core.VulkanDrivers
 import com.example.tiny_computer.xpp.NativeX11
 import com.example.tiny_computer.xpp.XppHost
 import java.io.File
@@ -137,10 +137,15 @@ class VortekRenderer private constructor(private val options: Options) {
 
         init { System.loadLibrary("vortekrenderer") }
 
-        @JvmStatic private external fun vkGetDeviceExtensions(): Array<String>
+        @JvmStatic private external fun vkGetDeviceExtensions(nativeLibraryDir: String, libvulkanPath: String?): Array<String>
 
-        /** Ekstensi device Vulkan driver sistem (sama dengan daftar di dialog Vortek Winlator); kosong bila tidak terbaca. Lambat: panggil di thread latar. */
-        fun deviceExtensions(): List<String> = try { vkGetDeviceExtensions().toList().sorted() } catch (t: Throwable) { emptyList() }
+        /**
+         * Ekstensi device Vulkan milik driver host Vortek [driverId] (hasil impor Vortek; kosong/hilang = libvulkan sistem),
+         * jadi daftarnya ikut berubah saat driver diganti. Kosong bila tidak terbaca. Lambat: panggil di thread latar.
+         */
+        fun deviceExtensions(ctx: Context, driverId: String): List<String> = try {
+            vkGetDeviceExtensions(ctx.applicationInfo.nativeLibraryDir, VulkanDrivers.vortekLibrary(ctx, driverId)).toList().sorted()
+        } catch (t: Throwable) { emptyList() }
 
         @Volatile private var instance: VortekRenderer? = null
         private var startedDriver: String? = null
@@ -181,15 +186,16 @@ class VortekRenderer private constructor(private val options: Options) {
             // "all" = semua ekstensi device driver host (null di native); selain itu hanya yang dipilih
             val exts = Cfg.vortekExtensions
             if (exts.isNotEmpty() && exts != "all") o.exposedDeviceExtensions = exts.split(',').filter { it.isNotEmpty() }.toTypedArray()
+            // driver host Vortek diimpor sendiri (VulkanDrivers.importVortekDriver), terpisah dari driver Turnip compositor
             val id = Cfg.vortekDriver
-            if (id.isNotEmpty() && !id.contains('/') && !id.contains("..")) {
-                val loader = TurnipLoader(ctx)
-                val lib = loader.libraryName(id)
-                if (lib != null && File(File(ctx.filesDir, "graphics_driver/$id"), lib).isFile) o.libvulkanPath = loader.driverPath(id) + lib
+            var driverKey = ""
+            if (id.isNotEmpty()) {
+                val lib = VulkanDrivers.vortekLibrary(ctx, id)
+                if (lib != null) { o.libvulkanPath = lib; driverKey = "$id@${File(lib).lastModified()}" }
                 else Log.w(TAG, "driver Vortek '$id' tidak bisa dipakai, memakai driver sistem")
             }
-            // kunci mulai-ulang: renderer dijalankan ulang bila driver atau salah satu opsi berubah
-            val key = "${if (o.libvulkanPath != null) id else ""}|${o.vkMaxVersion}|${o.maxDeviceMemory}|${o.imageCacheSize}|${o.resourceMemoryType}|${o.presentMode}|${o.maxFramerate}|${exts}"
+            // kunci mulai-ulang: renderer dijalankan ulang bila driver (termasuk impor ulang dengan nama sama) atau opsi berubah
+            val key = "$driverKey|${o.vkMaxVersion}|${o.maxDeviceMemory}|${o.imageCacheSize}|${o.resourceMemoryType}|${o.presentMode}|${o.maxFramerate}|${exts}"
             return o to key
         }
 
@@ -202,7 +208,7 @@ class VortekRenderer private constructor(private val options: Options) {
                 val r = VortekRenderer(opts)
                 r.start(ctx.applicationContext, socketFile())
                 instance = r; startedDriver = driver
-                vlog("Vortek siap di ${socketFile()} (driver host: ${opts.libvulkanPath?.let { Cfg.vortekDriver } ?: "libvulkan sistem"}, kunci: $driver)")
+                vlog("Vortek siap di ${socketFile()} (driver host: ${opts.libvulkanPath ?: "libvulkan sistem"})")
                 true
             } catch (t: Throwable) {
                 vlog("Vortek gagal start: ${t.javaClass.simpleName}: ${t.message}")
