@@ -168,17 +168,24 @@ void XClient::ProcGLX() {
         if (end > request_size) throw BadLengthError(); return;
     }
     case 3: case 24: case 34: { // CreateContext / CreateNewContext / CreateContextAttribsARB
-        // glXCreateContext libGL Gladio mengirim 20 byte ([id][visual=0][screen][share]) tanpa byte isDirect, dan
-        // visual-nya selalu 0. Format standar (24 byte, visual root) tetap dipakai untuk klien lain.
-        const bool gladioCreate = minor == 3 && gladioActive();
-        minimum(minor == 3 ? (gladioCreate ? 20 : 24) : 28);
+        // libGL Gladio memakai ID context privat (penghitung 1, 2, 3, ... milik libGL), bukan XID dari rentang sumber daya
+        // klien: ID 1 bentrok dengan window root dan CheckResourceID menolaknya (BadIDChoice). Context Gladio tidak dicatat
+        // sebagai XResource; pemiliknya GladioRenderer, dikunci per (fd klien, id). Request-nya juga lebih pendek dari standar:
+        // glXCreateContext 20 byte ([id][visual=0][screen][share], tanpa isDirect); glXCreateContextAttribsARB mengikuti
+        // tata letak standar ([id][fbconfig][screen][share][isDirect][atribut...]). Klien lain memakai jalur standar di bawah.
+        if (gladioActive() && (minor == 3 || minor == 34)) {
+            minimum(20);
+            gladioHooks().createGLX(Socket(), word(4), word(16));
+            return;
+        }
+        minimum(minor == 3 ? 24 : 28);
         const auto id = word(4); newID(id);
         u32 visual = server.GetRootVisual()->id, cfg = 1, share{};
         u32 major = 1, minorVersion = 0, flags = 0, profile = 1;
         bool direct{};
         if (minor == 3) {
-            if (!gladioCreate && word(8) != visual) throw BadValueError(word(8));
-            screen(word(12)); share = word(16); direct = gladioCreate || (request_size > 20 && request_buffer[20] != 0);
+            if (word(8) != visual) throw BadValueError(word(8));
+            screen(word(12)); share = word(16); direct = request_buffer[20] != 0;
         } else {
             cfg = word(8); (void)config(cfg); screen(word(12));
             if (minor == 24) {
@@ -226,8 +233,11 @@ void XClient::ProcGLX() {
     }
     case 4: { // DestroyContext
         if (request_size != 8) throw BadLengthError();
-        auto id = word(4); (void)context(id); RemoveResource(id);
-        if (gladioActive()) gladioHooks().destroyGLX(Socket(), id);
+        auto id = word(4);
+        // Context Gladio tidak ada di tabel sumber daya (lihat CreateContext); RemoveResource(id) dengan id privat kecil
+        // bisa menghapus sumber daya server yang bukan miliknya (mis. window root = 1).
+        if (gladioActive()) { gladioHooks().destroyGLX(Socket(), id); return; }
+        (void)context(id); RemoveResource(id);
         return;
     }
     case 5: case 26: { // MakeCurrent / MakeContextCurrent (direct GLX metadata)
