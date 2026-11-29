@@ -9,7 +9,10 @@ add_library(gladiorenderer SHARED
     ../vortek/winlator/src/ring_buffer.c
     ../vortek/winlator/src/arrays.c
     ../vortek/winlator/src/sysvshared_memory.c)
-target_compile_options(gladiorenderer PRIVATE -O2 -Wno-unused-function -Wimplicit-function-declaration -Werror=incompatible-pointer-types)
+target_compile_options(gladiorenderer PRIVATE -O2 -Wno-unused-function -Wimplicit-function-declaration)
+# Ketat hanya untuk sumber Gladio sendiri. arrays.c/ring_buffer.c/sysvshared_memory.c (salinan libwinlator, juga dipakai Vortek)
+# punya peringatan "discards qualifiers" yang di Winlator tidak dijadikan error karena dikompilasi sebagai libwinlator terpisah.
+set_source_files_properties(${GLADIO_SOURCES} PROPERTIES COMPILE_OPTIONS -Werror=incompatible-pointer-types)
 target_compile_definitions(gladiorenderer PRIVATE GL_SERVER)
 # libGL guest memakai layout ring buffer lama (header 16 byte): ring_buffer.c yang sama dengan Vortek, mode legacy.
 option(GLADIO_LEGACY_RING "libGL Gladio guest memakai layout ring lama" ON)
