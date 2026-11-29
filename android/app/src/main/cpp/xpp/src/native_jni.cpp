@@ -9,10 +9,12 @@
 #include "native_screen.h"
 #include "native_icc.h"
 #include "native_drawable.h"
+#include "native_gladio_hooks.h"
 #include <cstdarg>
 #include <cstdio>
 #include <android/hardware_buffer.h>
 #include <map>
+#include <mutex>
 
 namespace {
 std::mutex sessions_mutex;
@@ -96,6 +98,37 @@ void vortekClear(jlong handle) {
     std::erase_if(vortek_buffers, [handle](const auto& e) { return e.first.first == handle; });
 }
 }
+
+// ---- Gladio: hook X++ -> Kotlin (GladioRenderer) ----
+namespace {
+struct GladioBridge {
+    JavaVM* vm{}; jobject handler{};
+    jmethodID createGL{}, destroyGL{}, createGLX{}, destroyGLX{}, clientGone{};
+    std::mutex mutex;
+} gladioBridge;
+template <class F> void gladioCall(F&& call) {
+    JavaVM* vm; jobject handler;
+    { std::lock_guard lock(gladioBridge.mutex); vm = gladioBridge.vm; handler = gladioBridge.handler; }
+    if (!vm || !handler) return;
+    JNIEnv* env{};
+    bool attached = vm->GetEnv(reinterpret_cast<void**>(&env), JNI_VERSION_1_6) != JNI_OK;
+    if (attached && !attach(vm, &env)) return;
+    call(env, handler);
+    if (env->ExceptionCheck()) env->ExceptionClear();
+    if (attached) vm->DetachCurrentThread();
+}
+void installGladioHooks() {
+    auto& h = xorg::gladioHooks();
+    h.active = [] { std::lock_guard lock(gladioBridge.mutex); return gladioBridge.handler != nullptr; };
+    h.createGL = [](int fd, uint32_t id) { gladioCall([&](JNIEnv* e, jobject o) { e->CallVoidMethod(o, gladioBridge.createGL, fd, jint(id)); }); };
+    h.destroyGL = [](int fd, uint32_t id) { gladioCall([&](JNIEnv* e, jobject o) { e->CallVoidMethod(o, gladioBridge.destroyGL, fd, jint(id)); }); };
+    h.createGLX = [](int fd, uint32_t id, uint32_t share) { gladioCall([&](JNIEnv* e, jobject o) { e->CallVoidMethod(o, gladioBridge.createGLX, fd, jint(id), jint(share)); }); };
+    h.destroyGLX = [](int fd, uint32_t id) { gladioCall([&](JNIEnv* e, jobject o) { e->CallVoidMethod(o, gladioBridge.destroyGLX, fd, jint(id)); }); };
+    h.clientGone = [](int fd) { gladioCall([&](JNIEnv* e, jobject o) { e->CallVoidMethod(o, gladioBridge.clientGone, fd); }); };
+}
+}
+namespace xorg { GladioHooks& gladioHooks() { static GladioHooks hooks; return hooks; } }
+
 #define JNI_NAME(name) Java_com_example_tiny_1computer_xpp_NativeX11_##name
 extern "C" JNIEXPORT void JNICALL JNI_NAME(nativeWindowListener)(JNIEnv* env, jclass, jlong handle, jobject view) {
     auto server = session(handle); if (!server) return;
@@ -391,4 +424,23 @@ extern "C" JNIEXPORT void JNICALL JNI_NAME(nativeVortekWindowUpdate)(JNIEnv*, jc
     auto ticket = std::make_shared<xorg::PresentTicket>();
     ticket->window = u32(id); ticket->drawable = std::move(drawable);
     static_cast<xorg::NativeScreen&>(server->GetScreen()).Present(std::move(ticket));
+}
+
+// handler = GladioRenderer (Kotlin); null mematikan mode Gladio. Method dicari lewat nama: lihat GladioRenderer.kt.
+extern "C" JNIEXPORT void JNICALL JNI_NAME(nativeSetGladioHandler)(JNIEnv* env, jclass, jobject handler) {
+    std::lock_guard lock(gladioBridge.mutex);
+    if (gladioBridge.handler) { env->DeleteGlobalRef(gladioBridge.handler); gladioBridge.handler = nullptr; }
+    if (!handler) return;
+    jclass cls = env->GetObjectClass(handler);
+    gladioBridge.createGL = env->GetMethodID(cls, "createGlContext", "(II)V");
+    gladioBridge.destroyGL = env->GetMethodID(cls, "destroyGlContext", "(II)V");
+    gladioBridge.createGLX = env->GetMethodID(cls, "createGlxContext", "(III)V");
+    gladioBridge.destroyGLX = env->GetMethodID(cls, "destroyGlxContext", "(II)V");
+    gladioBridge.clientGone = env->GetMethodID(cls, "clientGone", "(I)V");
+    if (!gladioBridge.createGL || !gladioBridge.destroyGL || !gladioBridge.createGLX || !gladioBridge.destroyGLX || !gladioBridge.clientGone) {
+        env->ExceptionClear(); return;
+    }
+    env->GetJavaVM(&gladioBridge.vm);
+    gladioBridge.handler = env->NewGlobalRef(handler);
+    installGladioHooks();
 }

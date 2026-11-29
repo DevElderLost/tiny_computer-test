@@ -35,3 +35,6 @@ add_subdirectory(xpp)
 
 # --- Vortek (dari Winlator): renderer Vulkan guest -> Android, tampil lewat window X++ ---
 add_subdirectory(vortek)
+
+# --- Gladio (dari Winlator): renderer OpenGL guest -> GLES di proses aplikasi ---
+add_subdirectory(gladio)

@@ -60,6 +60,8 @@ fun DriverGroup() {
 
         var vortek by remember { mutableStateOf(Cfg.vortek) }
         DeckToggleRow(stringResource(R.string.tc_vortek), stringResource(R.string.tc_vortek_hint), vortek) { vortek = it; Cfg.vortek = it }
+        var gladio by remember { mutableStateOf(Cfg.gladio) }
+        DeckToggleRow(stringResource(R.string.tc_gladio), stringResource(R.string.tc_gladio_hint), gladio) { gladio = it; Cfg.gladio = it }
         var vortekSel by remember { mutableStateOf(Cfg.vortekDriver) }
         DeckChoiceRow(
             stringResource(R.string.tc_vortek_driver), null,

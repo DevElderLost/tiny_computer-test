@@ -121,6 +121,10 @@ object Cfg {
     var vortek: Boolean
         get() = TinyPrefs.getBool("vortek", false)
         set(v) = TinyPrefs.setBool("vortek", v)
+    /** Gladio (Winlator): OpenGL guest dijalankan renderer di proses aplikasi. Hanya bermakna dengan Display server X++. */
+    var gladio: Boolean
+        get() = TinyPrefs.getBool("gladio", false)
+        set(v) = TinyPrefs.setBool("gladio", v)
     /** Driver Android (adrenotools) khusus renderer Vortek; kosong = driver sistem (libvulkan.so), bawaan Winlator. Terpisah dari [androidDriver] compositor. */
     var vortekDriver: String
         get() = TinyPrefs.getString("vortekDriver", "")

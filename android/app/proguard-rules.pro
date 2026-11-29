@@ -34,3 +34,4 @@
 
 # Vortek: native mencari field Options dan method callback lewat nama (JNI).
 -keep class com.example.tiny_computer.vortek.** { *; }
+-keep class com.example.tiny_computer.gladio.** { *; }

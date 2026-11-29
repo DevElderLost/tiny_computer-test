@@ -221,6 +221,8 @@
     <!-- Impor driver (seperti DroidDeck) -->
     <string name="tc_drv_title">GPU drivers</string>
     <string name="tc_vortek">Vortek (Vulkan renderer)</string>
+    <string name="tc_gladio">Gladio (OpenGL renderer)</string>
+    <string name="tc_gladio_hint">Guest OpenGL calls run in the app process through OpenGL ES (libGL from Winlator). Needs the X++ display server. Applies on next launch.</string>
     <string name="tc_vortek_driver">Vortek host driver</string>
     <string name="tc_vortek_driver_system">System (default)</string>
     <string name="tc_vortek_hint">Guest Vulkan calls run in the app process on the Android driver chosen below, separate from the compositor driver. Needs the X++ display server. Applies on next launch.</string>

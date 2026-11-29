@@ -78,4 +78,7 @@ public final class NativeX11 {
     public static native int nativeVortekWindowHeight(long handle, int windowId);
     public static native long nativeVortekWindowBuffer(long handle, int windowId, boolean bgra);
     public static native void nativeVortekWindowUpdate(long handle, int windowId);
+
+    // Gladio: handler (GladioRenderer) untuk request GLX privat dan context GL; null = mode Gladio mati.
+    public static native void nativeSetGladioHandler(Object handler);
 }

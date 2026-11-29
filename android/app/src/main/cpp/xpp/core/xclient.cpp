@@ -10,6 +10,7 @@
 #include "core/trace.h"
 #include "core/xclient_dispatch.h"
 #include "native_screen.h"
+#include "native_gladio_hooks.h"
 #include "core/selection_manager.h"
 #include <cerrno>
 #include <sys/socket.h>
@@ -26,6 +27,8 @@ XClient::XClient(XServer& server, int fd) : server(server), socket_fd(fd), input
 }
 
 XClient::~XClient() {
+    // Gladio: hancurkan context GL/GLX milik koneksi ini sebelum fd-nya ditutup.
+    if (auto& hooks = gladioHooks(); hooks.clientGone) hooks.clientGone(socket_fd);
     // Jejak diagnosis: klien mana yang menutup koneksi dan setelah request ke berapa. Aplikasi yang mati sendiri (galat
     // protokol, SIGTRAP, dsb.) tampil di sini sebagai CLOSE tanpa jendela yang pernah di-map: itulah layar hitam.
     if (TraceOnFast()) Trace("CLOSE c=0x%x last_seq=%u dead=%d", unsigned(rid_base), unsigned(sequence), int(is_dead));

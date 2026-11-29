@@ -665,7 +665,16 @@ TMPDIR=${'$'}DATA_DIR/pulseaudio_tmp HOME=${'$'}DATA_DIR/pulseaudio_tmp XDG_CONF
      * ada. Dulu path ke `freedreno_icd.aarch64.json` yang tidak ada tetap dikirim, sehingga vulkaninfo
      * gagal "Failed to open JSON file" -> "Found no drivers".
      */
-    fun turnipOpt(ctx: Context): String {
+    fun turnipOpt(ctx: Context): String = (turnipOptVulkan(ctx) + gladioOpt(ctx)).trim()
+
+    /** Gladio: libGL guest dari /usr/lib/gladio didahulukan lewat LD_LIBRARY_PATH; renderer GL berjalan di proses aplikasi. */
+    private fun gladioOpt(ctx: Context): String {
+        if (!Cfg.gladio || !com.example.tiny_computer.gladio.GladioRenderer.ensureStarted(ctx)) return ""
+        Log.i("Launcher", "Gladio aktif: LD_LIBRARY_PATH=${com.example.tiny_computer.gladio.GladioRenderer.GUEST_LIB_DIR}")
+        return " LD_LIBRARY_PATH=${com.example.tiny_computer.gladio.GladioRenderer.GUEST_LIB_DIR}"
+    }
+
+    private fun turnipOptVulkan(ctx: Context): String {
         val re = Regex("""\s*VK_(?:ICD_FILENAMES|DRIVER_FILES)=\S+""")
         val base = Cfg.defaultTurnipOpt
         // Vortek: ICD guest = libvulkan_vortek.so; render dijalankan renderer native di proses aplikasi (driver host via adrenotools).

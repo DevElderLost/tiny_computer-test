@@ -11,6 +11,7 @@
 #include "core/visual.h"
 #include "core/xscreen.h"
 #include "native_screen.h"
+#include "native_gladio_hooks.h"
 #include <algorithm>
 #include <atomic>
 #include <array>
@@ -99,6 +100,15 @@ void XClient::ProcGLX() {
         r.values[1] = value.size();
         Write(&r, sizeof(r)); Write(value.data(), value.size()); WritePad((-value.size()) & 3); Flush();
     };
+    // Request privat Gladio (sama dengan GLXExtension Winlator): opcode 1 membuat ring buffer GL untuk koneksi ini
+    // (fd dikirim lewat soket klien), opcode 2 menghancurkannya dan dibalas reply kosong.
+    if (gladioActive() && (minor == 1 || minor == 2)) {
+        minimum(8);
+        const auto id = word(4);
+        if (minor == 1) { gladioHooks().createGL(Socket(), id); return; }
+        gladioHooks().destroyGL(Socket(), id);
+        Reply r{}; r.sequenceNumber = sequence; WriteImmediately(&r, sizeof(r)); return;
+    }
     switch (minor) {
     case 7: // QueryVersion
         minimum(12); { Reply r{}; r.sequenceNumber = sequence; r.values[0] = 1; r.values[1] = 4; WriteImmediately(&r, sizeof(r)); } return;
@@ -189,13 +199,20 @@ void XClient::ProcGLX() {
         // require server-side GL command execution, which this native server
         // deliberately does not implement; report a protocol error instead of
         // accepting a context that cannot render.
+        // Gladio mengeksekusi perintah GL di proses aplikasi lewat ring buffer, jadi context non-direct pun diterima.
+        const bool gladio = gladioActive();
+        if (gladio) direct = true;
         if (!direct) throw error(0, id);
         AddResource(std::make_shared<Context>(id, visual, cfg, direct,
-                                              major, minorVersion, flags, profile)); return;
+                                              major, minorVersion, flags, profile));
+        if (gladio) gladioHooks().createGLX(Socket(), id, share);
+        return;
     }
     case 4: { // DestroyContext
         if (request_size != 8) throw BadLengthError();
-        auto id = word(4); (void)context(id); RemoveResource(id); return;
+        auto id = word(4); (void)context(id); RemoveResource(id);
+        if (gladioActive()) gladioHooks().destroyGLX(Socket(), id);
+        return;
     }
     case 5: case 26: { // MakeCurrent / MakeContextCurrent (direct GLX metadata)
         const size_t expected = minor == 5 ? 16 : 20;
