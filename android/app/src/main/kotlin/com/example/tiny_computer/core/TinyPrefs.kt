@@ -129,6 +129,34 @@ object Cfg {
     var vortekDriver: String
         get() = TinyPrefs.getString("vortekDriver", "")
         set(v) = TinyPrefs.setString("vortekDriver", v)
+    /** Pengaturan renderer Vortek (dialog konfigurasi Vortek Winlator); nilai bawaan sama dengan Winlator. */
+    var vortekVkVersion: String
+        get() = TinyPrefs.getString("vortekVkVersion", "1.3")
+        set(v) = TinyPrefs.setString("vortekVkVersion", v)
+    /** 0 immediate, 1 mailbox, 2 fifo. */
+    var vortekPresentMode: Int
+        get() = TinyPrefs.getInt("vortekPresentMode", 1)
+        set(v) = TinyPrefs.setInt("vortekPresentMode", v)
+    /** Batas frame rate (0 = tanpa batas). */
+    var vortekFramerate: Int
+        get() = TinyPrefs.getInt("vortekFramerate", 0)
+        set(v) = TinyPrefs.setInt("vortekFramerate", v)
+    /** Batas memori perangkat Vulkan dalam MB (0 = tanpa batas). */
+    var vortekMaxMemory: Int
+        get() = TinyPrefs.getInt("vortekMaxMemory", 0)
+        set(v) = TinyPrefs.setInt("vortekMaxMemory", v)
+    /** 0 auto, 1 Opaque FD, 2 DMA Buffer, 3 Native Hardware Buffer. */
+    var vortekMemType: Int
+        get() = TinyPrefs.getInt("vortekMemType", 0)
+        set(v) = TinyPrefs.setInt("vortekMemType", v)
+    /** Ekstensi device Vulkan yang diekspos Vortek: "all" atau nama dipisah koma. */
+    var vortekExtensions: String
+        get() = TinyPrefs.getString("vortekExtensions", "all")
+        set(v) = TinyPrefs.setString("vortekExtensions", v)
+    /** Ukuran cache image dalam MB. */
+    var vortekImageCache: Int
+        get() = TinyPrefs.getInt("vortekImageCache", 256)
+        set(v) = TinyPrefs.setInt("vortekImageCache", v)
     var dri3: Boolean
         get() = TinyPrefs.getBool("dri3", false)
         set(v) = TinyPrefs.setBool("dri3", v)

@@ -1,4 +1,6 @@
 #include <jni.h>
+#include <dlfcn.h>
+#include <stdlib.h>
 #include <libgen.h>
 #include <sys/stat.h>
 
@@ -39,6 +41,53 @@ static void* openVulkanLibrary(JNIEnv* env, jstring nativeLibraryDir, jstring li
     if (!libvulkan) vortekLog("gagal membuka libvulkan host: %s", dlerror());
     else vortekLog("libvulkan host terbuka (%s)", libvulkanPath ? "adrenotools" : LIBVULKAN_PATH);
     return libvulkan;
+}
+
+/* Daftar ekstensi device driver Vulkan sistem (padanan GPUHelper.vkGetDeviceExtensions Winlator), untuk pilihan Exposed Extensions. */
+JNIEXPORT jobjectArray JNICALL
+Java_com_example_tiny_1computer_vortek_VortekRenderer_vkGetDeviceExtensions(JNIEnv *env, jclass clazz) {
+    VkInstanceCreateInfo createInfo = {0};
+    createInfo.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
+    VkExtensionProperties* properties = NULL;
+    jobjectArray stringArray = NULL;
+    VkInstance instance = VK_NULL_HANDLE;
+    PFN_vkDestroyInstance destroyInstance = NULL;
+
+    void* libvulkan = dlopen(LIBVULKAN_PATH, RTLD_NOW | RTLD_LOCAL);
+    if (!libvulkan) goto done;
+
+    PFN_vkCreateInstance createInstance = (PFN_vkCreateInstance)dlsym(libvulkan, "vkCreateInstance");
+    destroyInstance = (PFN_vkDestroyInstance)dlsym(libvulkan, "vkDestroyInstance");
+    PFN_vkEnumeratePhysicalDevices enumDevices = (PFN_vkEnumeratePhysicalDevices)dlsym(libvulkan, "vkEnumeratePhysicalDevices");
+    PFN_vkEnumerateDeviceExtensionProperties enumExtensions = (PFN_vkEnumerateDeviceExtensionProperties)dlsym(libvulkan, "vkEnumerateDeviceExtensionProperties");
+    if (!createInstance || !destroyInstance || !enumDevices || !enumExtensions) goto done;
+
+    if (createInstance(&createInfo, NULL, &instance) != VK_SUCCESS) { instance = VK_NULL_HANDLE; goto done; }
+
+    uint32_t deviceCount = 1;
+    VkPhysicalDevice physicalDevice;
+    VkResult result = enumDevices(instance, &deviceCount, &physicalDevice);
+    if ((result != VK_SUCCESS && result != VK_INCOMPLETE) || deviceCount == 0) goto done;
+
+    uint32_t propertyCount = 0;
+    if (enumExtensions(physicalDevice, NULL, &propertyCount, NULL) != VK_SUCCESS || propertyCount == 0) goto done;
+
+    properties = calloc(propertyCount, sizeof(VkExtensionProperties));
+    if (!properties || enumExtensions(physicalDevice, NULL, &propertyCount, properties) != VK_SUCCESS) goto done;
+
+    stringArray = (*env)->NewObjectArray(env, propertyCount, (*env)->FindClass(env, "java/lang/String"), 0);
+    for (uint32_t i = 0; i < propertyCount; i++) {
+        jstring string = (*env)->NewStringUTF(env, properties[i].extensionName);
+        (*env)->SetObjectArrayElement(env, stringArray, i, string);
+        (*env)->DeleteLocalRef(env, string);
+    }
+
+done:
+    if (instance && destroyInstance) destroyInstance(instance, NULL);
+    if (properties) free(properties);
+    if (!stringArray) stringArray = (*env)->NewObjectArray(env, 0, (*env)->FindClass(env, "java/lang/String"), 0);
+    if (libvulkan) dlclose(libvulkan);
+    return stringArray;
 }
 
 JNIEXPORT jlong JNICALL

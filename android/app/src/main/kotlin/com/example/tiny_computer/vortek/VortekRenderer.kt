@@ -137,6 +137,11 @@ class VortekRenderer private constructor(private val options: Options) {
 
         init { System.loadLibrary("vortekrenderer") }
 
+        @JvmStatic private external fun vkGetDeviceExtensions(): Array<String>
+
+        /** Ekstensi device Vulkan driver sistem (sama dengan daftar di dialog Vortek Winlator); kosong bila tidak terbaca. Lambat: panggil di thread latar. */
+        fun deviceExtensions(): List<String> = try { vkGetDeviceExtensions().toList().sorted() } catch (t: Throwable) { emptyList() }
+
         @Volatile private var instance: VortekRenderer? = null
         private var startedDriver: String? = null
 
@@ -162,6 +167,20 @@ class VortekRenderer private constructor(private val options: Options) {
          */
         private fun buildOptions(ctx: Context): Pair<Options, String> {
             val o = Options()
+            // pengaturan dari dialog Vortek Winlator (nilai bawaan = bawaan Options)
+            val ver = Cfg.vortekVkVersion.split('.')
+            if (ver.size == 2 && Cfg.vortekVkVersion != "1.3") {
+                val major = ver[0].toIntOrNull(); val minor = ver[1].toIntOrNull()
+                if (major != null && minor != null) o.vkMaxVersion = (major shl 22) or (minor shl 12) or 128
+            }
+            o.maxDeviceMemory = Cfg.vortekMaxMemory.coerceIn(0, Short.MAX_VALUE.toInt()).toShort()
+            o.imageCacheSize = Cfg.vortekImageCache.coerceIn(1, Short.MAX_VALUE.toInt()).toShort()
+            o.resourceMemoryType = Cfg.vortekMemType.coerceIn(0, 3).toByte()
+            o.presentMode = Cfg.vortekPresentMode.coerceIn(0, 3).toByte()
+            o.maxFramerate = Cfg.vortekFramerate.coerceIn(0, Short.MAX_VALUE.toInt()).toShort()
+            // "all" = semua ekstensi device driver host (null di native); selain itu hanya yang dipilih
+            val exts = Cfg.vortekExtensions
+            if (exts.isNotEmpty() && exts != "all") o.exposedDeviceExtensions = exts.split(',').filter { it.isNotEmpty() }.toTypedArray()
             val id = Cfg.vortekDriver
             if (id.isNotEmpty() && !id.contains('/') && !id.contains("..")) {
                 val loader = TurnipLoader(ctx)
@@ -169,7 +188,9 @@ class VortekRenderer private constructor(private val options: Options) {
                 if (lib != null && File(File(ctx.filesDir, "graphics_driver/$id"), lib).isFile) o.libvulkanPath = loader.driverPath(id) + lib
                 else Log.w(TAG, "driver Vortek '$id' tidak bisa dipakai, memakai driver sistem")
             }
-            return o to (if (o.libvulkanPath != null) id else "")
+            // kunci mulai-ulang: renderer dijalankan ulang bila driver atau salah satu opsi berubah
+            val key = "${if (o.libvulkanPath != null) id else ""}|${o.vkMaxVersion}|${o.maxDeviceMemory}|${o.imageCacheSize}|${o.resourceMemoryType}|${o.presentMode}|${o.maxFramerate}|${exts}"
+            return o to key
         }
 
         @Synchronized fun ensureStarted(ctx: Context): Boolean {
@@ -181,7 +202,7 @@ class VortekRenderer private constructor(private val options: Options) {
                 val r = VortekRenderer(opts)
                 r.start(ctx.applicationContext, socketFile())
                 instance = r; startedDriver = driver
-                vlog("Vortek siap di ${socketFile()} (driver host: ${driver.ifEmpty { "libvulkan sistem" }})")
+                vlog("Vortek siap di ${socketFile()} (driver host: ${opts.libvulkanPath?.let { Cfg.vortekDriver } ?: "libvulkan sistem"}, kunci: $driver)")
                 true
             } catch (t: Throwable) {
                 vlog("Vortek gagal start: ${t.javaClass.simpleName}: ${t.message}")

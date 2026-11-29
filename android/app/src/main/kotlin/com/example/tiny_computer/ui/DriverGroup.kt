@@ -3,7 +3,29 @@ package com.example.tiny_computer.ui
 import android.widget.Toast
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import com.example.tiny_computer.vortek.VortekRenderer
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -68,6 +90,7 @@ fun DriverGroup() {
             listOf("" to stringResource(R.string.tc_vortek_driver_system)) + android.map { it to VulkanDrivers.label(ctx, it, false) },
             if (vortekSel in android) vortekSel else "",
         ) { vortekSel = it; Cfg.vortekDriver = it }
+        if (vortek) VortekSettings()
 
         DeckChoiceRow(
             stringResource(R.string.tc_drv_linux), null,
@@ -91,6 +114,104 @@ fun DriverGroup() {
                 VulkanDrivers.removeAndroid(ctx, androidSel); androidSel = ""; android = VulkanDrivers.installedAndroid(ctx)
             }
         }
+    }
+}
+
+/** Pengaturan renderer Vortek seperti dialog konfigurasi Vortek Winlator (kecuali Exposed Extensions); berlaku pada peluncuran berikutnya. */
+@Composable
+private fun VortekSettings() {
+    var ver by remember { mutableStateOf(Cfg.vortekVkVersion) }
+    DeckChoiceRow(
+        stringResource(R.string.tc_vortek_vk_version), null,
+        listOf("1.0", "1.1", "1.2", "1.3").map { it to it }, ver,
+    ) { ver = it; Cfg.vortekVkVersion = it }
+    var present by remember { mutableStateOf(Cfg.vortekPresentMode.toString()) }
+    DeckChoiceRow(
+        stringResource(R.string.tc_vortek_present), null,
+        listOf("0" to "immediate", "1" to "mailbox", "2" to "fifo"), present,
+    ) { present = it; Cfg.vortekPresentMode = it.toInt() }
+    var fps by remember { mutableStateOf(Cfg.vortekFramerate.toString()) }
+    DeckChoiceRow(
+        stringResource(R.string.tc_vortek_fps), null,
+        listOf("0" to stringResource(R.string.tc_vortek_no_limit)) + listOf(24, 30, 60, 120).map { it.toString() to it.toString() }, fps,
+    ) { fps = it; Cfg.vortekFramerate = it.toInt() }
+    var mem by remember { mutableStateOf(Cfg.vortekMaxMemory.toString()) }
+    DeckChoiceRow(
+        stringResource(R.string.tc_vortek_max_mem), null,
+        listOf("0" to stringResource(R.string.tc_vortek_no_limit), "512" to "512 MB", "1024" to "1 GB", "2048" to "2 GB", "4096" to "4 GB",
+            "6144" to "6 GB", "8192" to "8 GB", "12288" to "12 GB"), mem,
+    ) { mem = it; Cfg.vortekMaxMemory = it.toInt() }
+    var memType by remember { mutableStateOf(Cfg.vortekMemType.toString()) }
+    DeckChoiceRow(
+        stringResource(R.string.tc_vortek_mem_type), null,
+        listOf("0" to stringResource(R.string.tc_vortek_auto), "1" to "Opaque FD", "2" to "DMA Buffer", "3" to "Native Hardware Buffer"), memType,
+    ) { memType = it; Cfg.vortekMemType = it.toInt() }
+    var cache by remember { mutableStateOf(Cfg.vortekImageCache.toString()) }
+    DeckChoiceRow(
+        stringResource(R.string.tc_vortek_image_cache), null,
+        listOf(64, 128, 256, 512, 1024).map { it.toString() to "$it MB" }, cache,
+    ) { cache = it; Cfg.vortekImageCache = it.toInt() }
+    VortekExtensionsRow()
+}
+
+/** Exposed Extensions: dialog centang ekstensi device Vulkan yang diekspos Vortek ke guest ("all" = semua). */
+@Composable
+private fun VortekExtensionsRow() {
+    val colors = MaterialTheme.colorScheme
+    val pal = LocalPalette.current
+    var stored by remember { mutableStateOf(Cfg.vortekExtensions) }
+    var exts by remember { mutableStateOf<List<String>?>(null) }
+    var open by remember { mutableStateOf(false) }
+    LaunchedEffect(Unit) { exts = withContext(Dispatchers.IO) { VortekRenderer.deviceExtensions() } }
+    val list = exts
+    val chosen = if (list == null || stored == "all") list?.size ?: 0 else stored.split(',').count { it in list }
+    val summary = when {
+        list == null -> stringResource(R.string.tc_vortek_ext_loading)
+        list.isEmpty() -> stringResource(R.string.tc_vortek_ext_none)
+        stored == "all" -> stringResource(R.string.tc_vortek_ext_all, list.size)
+        else -> stringResource(R.string.tc_vortek_ext_some, chosen, list.size)
+    }
+    DeckRow(stringResource(R.string.tc_vortek_extensions), summary) {
+        DeckButton(stringResource(R.string.tc_vortek_ext_choose), Modifier.widthIn(min = 96.dp), primary = false, enabled = !list.isNullOrEmpty()) { open = true }
+    }
+    if (open && !list.isNullOrEmpty()) {
+        var picked by remember { mutableStateOf(if (stored == "all") list.toSet() else stored.split(',').filter { it in list }.toSet()) }
+        AlertDialog(
+            onDismissRequest = { open = false },
+            containerColor = colors.surface,
+            title = { Text(stringResource(R.string.tc_vortek_extensions), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground) },
+            text = {
+                ImmersiveWindow()
+                Column {
+                    Row(Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        TextButton(onClick = { picked = list.toSet() }) { Text(stringResource(R.string.tc_vortek_ext_select_all), color = pal.signal) }
+                        TextButton(onClick = { picked = emptySet() }) { Text(stringResource(R.string.tc_vortek_ext_select_none), color = pal.signal) }
+                    }
+                    Column(Modifier.heightIn(max = 320.dp).verticalScroll(rememberScrollState())) {
+                        for (name in list) {
+                            Row(
+                                Modifier.fillMaxWidth().clickable { picked = if (name in picked) picked - name else picked + name },
+                                verticalAlignment = Alignment.CenterVertically,
+                            ) {
+                                Checkbox(
+                                    checked = name in picked, onCheckedChange = { picked = if (it) picked + name else picked - name },
+                                    colors = CheckboxDefaults.colors(checkedColor = pal.signal, checkmarkColor = pal.onSignal),
+                                )
+                                Text(name, fontSize = 13.sp, color = colors.onBackground)
+                            }
+                        }
+                    }
+                }
+            },
+            confirmButton = {
+                TextButton(onClick = {
+                    // semua atau tidak ada yang dipilih = "all" (sama dengan Winlator: daftar kosong tidak disimpan)
+                    val v = if (picked.isEmpty() || picked.size == list.size) "all" else list.filter { it in picked }.joinToString(",")
+                    stored = v; Cfg.vortekExtensions = v; open = false
+                }) { Text(stringResource(R.string.tc_btn_save), color = pal.signal) }
+            },
+            dismissButton = { TextButton(onClick = { open = false }) { Text(stringResource(R.string.tc_btn_cancel), color = pal.signal) } },
+        )
     }
 }
 
