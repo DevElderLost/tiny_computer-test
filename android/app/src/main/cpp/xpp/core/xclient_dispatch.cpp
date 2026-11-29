@@ -15,6 +15,7 @@
 #include <X11/extensions/shmproto.h>
 // clang-format on
 #include "base/alignment.h"
+#include "native_gladio_hooks.h"
 #include "base/log.h"
 #include "core/atom.h"
 #include "core/cursor.h"
@@ -234,7 +235,12 @@ void XClient::ProcNormalRequest() {
         Trace("REQ c=0x%x seq=%u op=%u data=%u len=%zu", unsigned(rid_base), unsigned(sequence), unsigned(opcode),
               unsigned(req->data), request_size);
     }
-    if (opcode >= kExtensionBase) {
+    // libGL Gladio menanam major opcode GLX = 150 (nilai di X server Java Winlator), sedangkan di X++ opcode GLX dihitung
+    // dinamis dari urutan ekstensi. Selama Gladio aktif, 150 dialihkan ke GLX; klien lain tetap memakai opcode dari QueryExtension.
+    constexpr u8 kGladioGlxOpcode = 150;
+    if (opcode == kGladioGlxOpcode && gladioActive()) {
+        ProcGLX();
+    } else if (opcode >= kExtensionBase) {
         if (const auto extension = server.GetExtensionManager().GetExtension(opcode)) {
             extension->handler(this);
         } else {
