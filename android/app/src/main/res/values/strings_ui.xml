@@ -138,6 +138,8 @@
     <string name="tc_nav_home">Desktop</string>
     <string name="tc_nav_terminal">Terminal</string>
     <string name="tc_nav_settings">Settings</string>
+    <string name="tc_set_tab_graphics">Graphics</string>
+    <string name="tc_set_tab_advanced">Advanced</string>
     <string name="tc_nav_controller">Controller</string>
     <string name="tc_home_start">Open desktop</string>
     <string name="tc_home_starting">Starting container…</string>

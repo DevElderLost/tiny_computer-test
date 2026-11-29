@@ -138,6 +138,8 @@
     <string name="tc_nav_home">桌面</string>
     <string name="tc_nav_terminal">终端</string>
     <string name="tc_nav_settings">设置</string>
+    <string name="tc_set_tab_graphics">图形</string>
+    <string name="tc_set_tab_advanced">高级</string>
     <string name="tc_nav_controller">手柄</string>
     <string name="tc_home_start">打开桌面</string>
     <string name="tc_home_starting">正在启动容器…</string>

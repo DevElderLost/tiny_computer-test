@@ -534,9 +534,14 @@ private fun formatSize(bytes: Long): String = when {
 private fun SettingsPage() {
     val pal = LocalPalette.current
     Column(Modifier.fillMaxSize().background(pal.background)) {
-        // formulir panjang: dibatasi lebarnya supaya baris tidak melebar sepanjang layar lanskap
-        Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.TopCenter) {
-            Box(Modifier.widthIn(max = 720.dp).fillMaxSize()) { SettingsScreen() }
+        if (isLandscape()) {
+            // lanskap: rel kategori + isi (tab ala Winlator) memakai seluruh lebar area isi
+            Box(Modifier.fillMaxWidth().weight(1f)) { SettingsScreen() }
+        } else {
+            // formulir panjang: dibatasi lebarnya supaya baris tidak melebar
+            Box(Modifier.fillMaxWidth().weight(1f), contentAlignment = Alignment.TopCenter) {
+                Box(Modifier.widthIn(max = 720.dp).fillMaxSize()) { SettingsScreen() }
+            }
         }
     }
 }

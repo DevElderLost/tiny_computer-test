@@ -13,6 +13,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Gamepad
+import androidx.compose.material.icons.outlined.SportsEsports
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -232,27 +235,22 @@ fun ControllerScreen() {
     // pengaturan controller gaya Winlator dipisah ke tab sendiri supaya tidak tercampur dengan pengaturan DroidDeck
     val winlator: @Composable () -> Unit = { WinlatorControlsGroup { winPad = it } }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-        ScreenTitle(stringResource(R.string.tc_ctrl_title), stringResource(R.string.tc_ctrl_title_hint))
-        Row(
-            Modifier.fillMaxWidth(if (land) 0.5f else 1f).padding(horizontal = 16.dp, vertical = 4.dp),
-            horizontalArrangement = Arrangement.spacedBy(8.dp),
+    // lanskap: rel tab di kiri + isi di kanan (sama dengan Pengaturan); potret: tombol tab di atas seperti semula
+    if (land) {
+        val rail = listOf(
+            RailTab(0, "DroidDeck", Icons.Outlined.Gamepad),
+            RailTab(1, "Winlator", Icons.Outlined.SportsEsports),
+        )
+        LandscapeTabPane(
+            stringResource(R.string.tc_ctrl_title), rail, tab, { tab = it; if (it == 0) winPad = null },
+            railSubtitle = stringResource(R.string.tc_ctrl_title_hint),
         ) {
-            DeckButton("DroidDeck", Modifier.weight(1f), primary = tab == 0) { tab = 0; winPad = null }
-            DeckButton("Winlator", Modifier.weight(1f), primary = tab == 1) { tab = 1 }
-        }
-        if (tab == 0) {
-            if (land) {
+            if (tab == 0) {
                 Row(Modifier.fillMaxWidth()) {
                     Column(Modifier.weight(1f)) { basics() }
                     Column(Modifier.weight(1f)) { behaviour() }
                 }
             } else {
-                basics()
-                behaviour()
-            }
-        } else {
-            if (land) {
                 Row(Modifier.fillMaxWidth()) {
                     Column(Modifier.weight(1f)) { winlator() }
                     Column(Modifier.weight(1f)) {
@@ -261,9 +259,25 @@ fun ControllerScreen() {
                         }
                     }
                 }
-            } else {
-                winlator()
             }
+        }
+        return
+    }
+
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+        ScreenTitle(stringResource(R.string.tc_ctrl_title), stringResource(R.string.tc_ctrl_title_hint))
+        Row(
+            Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 4.dp),
+            horizontalArrangement = Arrangement.spacedBy(8.dp),
+        ) {
+            DeckButton("DroidDeck", Modifier.weight(1f), primary = tab == 0) { tab = 0; winPad = null }
+            DeckButton("Winlator", Modifier.weight(1f), primary = tab == 1) { tab = 1 }
+        }
+        if (tab == 0) {
+            basics()
+            behaviour()
+        } else {
+            winlator()
         }
     }
 }
