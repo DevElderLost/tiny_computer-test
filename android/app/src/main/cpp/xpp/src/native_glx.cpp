@@ -176,6 +176,10 @@ void XClient::ProcGLX() {
         if (gladioActive() && (minor == 3 || minor == 34)) {
             minimum(20);
             gladioHooks().createGLX(Socket(), word(4), word(16));
+            // glXCreateContext/glXCreateContextAttribsARB di libGL Gladio menunggu satu balasan 32 byte dari server (server
+            // Java Winlator mengirimnya) sebelum mengembalikan context. Tanpa balasan ini aplikasi (glxgears, gltest)
+            // menggantung di dalam glXCreateContext dan tidak pernah sampai ke MakeCurrent.
+            Reply r{}; r.sequenceNumber = sequence; WriteImmediately(&r, sizeof(r));
             return;
         }
         minimum(minor == 3 ? 24 : 28);
