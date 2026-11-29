@@ -4,7 +4,7 @@
     "name": "VK_LAYER_TINY_displayx",
     "type": "GLOBAL",
     "library_path": "/home/tiny/.local/share/tiny/extra/displayx/libVkLayer_tiny_displayx.so",
-    "api_version": "1.3.0",
+    "api_version": "1.4.0",
     "implementation_version": "1",
     "description": "Tiny Computer: WSI DisplayX+ untuk guest glibc di atas X++ (buffer dialokasikan host, diimpor lewat dma-buf)"
   }

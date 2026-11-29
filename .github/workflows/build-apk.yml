@@ -99,6 +99,18 @@ jobs:
             echo "::warning::Build lapisan Vulkan memlimit gagal; batas memori Vulkan guest tidak tersedia di APK ini."
           }
 
+      # ---- Shim ICD Vortek guest antarmuka loader v5 (extra/vortek-icd-shim) ----
+      # ICD Vortek 2.1 asli selalu menjawab antarmuka loader v3; shim ini menjawab v5 dan meneruskan ke ICD asli.
+      # Tanpa header Vulkan. Masuk assets/vortek; bila gagal, APK tetap dibuat dan ICD asli dipasang langsung.
+      - name: Build libvulkan_vortek_shim.so (aarch64 glibc)
+        continue-on-error: true
+        run: |
+          sudo apt-get install -y gcc-aarch64-linux-gnu binutils-aarch64-linux-gnu
+          sh extra/vortek-icd-shim/build.sh android/app/src/main/assets/vortek || {
+            rm -f android/app/src/main/assets/vortek/libvulkan_vortek_shim.so
+            echo "::warning::Build shim ICD Vortek gagal; ICD asli (antarmuka loader v3) dipakai langsung."
+          }
+
       # ---- Lapisan Vulkan VK_LAYER_TINY_displayx (extra/displayx-layer): WSI DisplayX+ untuk guest glibc ----
       # Header Vulkan + cross compiler aarch64 saja. Masuk assets/displayx; bila gagal, APK tetap dibuat dan DisplayX+ untuk
       # aplikasi Vulkan guest tidak tersedia (aplikasi memakai WSI biasa).

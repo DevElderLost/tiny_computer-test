@@ -67,6 +67,7 @@ static void* requestHandlerThread(void* param) {
 
         HandleRequestFunc handleRequestFunc = getHandleRequestFunc(requestCode);
         if (handleRequestFunc) handleRequestFunc(context);
+        else vortekLog("req %d: tidak ada handler (balasan tidak dikirim)", requestCode);
 
         mp_free(&context->memoryPool);
 
@@ -126,7 +127,7 @@ VkContext* createVkContext(JNIEnv* env, jobject obj, int clientFd, jobject optio
 
     VkContext* context = calloc(1, sizeof(VkContext));
     context->clientFd = clientFd;
-    vortekRequestLogBudget = 400; // catat 400 request pertama context terbaru
+    vortekRequestLogBudget = 6000; // catat 6000 request pertama context terbaru (400 terlalu pendek untuk aplikasi seperti Zed)
     context->vkMaxVersion = getJFieldByName(env, options, "vkMaxVersion", "I").i;
     context->maxDeviceMemory = getJFieldByName(env, options, "maxDeviceMemory", "S").s;
     context->imageCacheSize = getJFieldByName(env, options, "imageCacheSize", "S").s;

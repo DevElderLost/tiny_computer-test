@@ -160,7 +160,19 @@ class VortekRenderer private constructor(private val options: Options) {
                 if (dest.isFile && dest.length() == bytes.size.toLong() && dest.readBytes().contentEquals(bytes)) return
                 dest.parentFile?.mkdirs(); dest.writeBytes(bytes); dest.setReadable(true, false)
             }
-            copy("vortek/libvulkan_vortek.so", File(root, "usr/lib/libvulkan_vortek.so"))
+            // ICD guest antarmuka loader v5: shim (dibangun CI, extra/vortek-icd-shim) dipasang sebagai libvulkan_vortek.so
+            // dan meneruskan ke ICD Vortek 2.1 asli yang disalin ke libvulkan_vortek_core.so. Tanpa shim di APK
+            // (build CI-nya gagal) ICD asli dipasang langsung seperti sebelumnya.
+            val icd = File(root, "usr/lib/libvulkan_vortek.so")
+            val core = File(root, "usr/lib/libvulkan_vortek_core.so")
+            val hasShim = runCatching { ctx.assets.open("vortek/libvulkan_vortek_shim.so").close(); true }.getOrDefault(false)
+            if (hasShim) {
+                copy("vortek/libvulkan_vortek.so", core)
+                copy("vortek/libvulkan_vortek_shim.so", icd)
+            } else {
+                core.delete()
+                copy("vortek/libvulkan_vortek.so", icd)
+            }
             copy("vortek/vortek_icd.aarch64.json", File(root, "usr/share/vulkan/vortek/vortek_icd.aarch64.json"))
             File(root, "usr/share/vulkan/icd.d/vortek_icd.aarch64.json").delete() // lokasi lama (versi sebelumnya)
         }
