@@ -1,3 +1,4 @@
+#include <string.h> // stb_dxt.h memanggil memcpy tanpa menyertakan string.h (clang baru: implicit declaration = error)
 #define STB_DXT_IMPLEMENTATION
 #include "stb_dxt.h"
 
