@@ -156,7 +156,7 @@ object BwrapSpawner {
      * Mount folder rumah milik sesi (perintah boot): Download, Documents, Pictures, Music, Videos, DCIM, Public
      * menunjuk ke penyimpanan Android. Mount itu hanya ada di proot sesi; tanpa entri ini `--filesystem=home` (atau
      * `host`) di Flatpak hanya melihat folder kosong di rootfs, sehingga dialog berkas cuma menampilkan `Desktop`.
-     * Nama folder mengikuti bahasa (boot Mandarin: 下载, 文档, ...; selain itu: Downloads, Documents, ...).
+     * Nama folder selalu berbahasa Inggris (Downloads, Documents, ...); tidak ada folder bernama Mandarin.
      */
     private fun padBinds(): List<Bind> {
         if (!File(TinyEnv.dataPath, "tiny/extra/libfakeinput.so").isFile) return emptyList()

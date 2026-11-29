@@ -31,20 +31,12 @@ object TinyEnv {
         JSONObject(app.assets.open("tiny/defaults.json").bufferedReader().use { it.readText() })
     }
 
-    /** Perintah boot proot mentah (versi Mandarin; dipakai apa adanya oleh Dart sebagai `D.boot`). */
+    /** Perintah boot proot mentah (LANG Mandarin; nama folder rumah sudah berbahasa Inggris, tanpa folder bernama Mandarin). */
     val bootZh: String get() = defaults.getString("boot")
 
-    /** Perintah boot untuk bahasa non-Mandarin: sama seperti `replaceFirst` di `initForFirstTime`. */
+    /** Perintah boot untuk bahasa non-Mandarin: hanya LANG yang berbeda (nama folder rumah sama, berbahasa Inggris). */
     val bootEn: String
-        get() = bootZh
-            .replaceFirst("LANG=zh_CN.UTF-8", "LANG=en_US.UTF-8")
-            .replaceFirst("公共", "Public")
-            .replaceFirst("图片", "Pictures")
-            .replaceFirst("音乐", "Music")
-            .replaceFirst("视频", "Videos")
-            .replaceFirst("下载", "Downloads")
-            .replaceFirst("文档", "Documents")
-            .replaceFirst("照片", "Photos")
+        get() = bootZh.replaceFirst("LANG=zh_CN.UTF-8", "LANG=en_US.UTF-8")
 
     val defaultBoot: String get() = if (isChineseLocale) bootZh else bootEn
 

@@ -181,7 +181,6 @@ object SystemImport {
     private fun prepareTinyRootfs(root: File) {
         val dirs = listOf(
             "home/tiny/.local/share/tiny", "home/tiny/.local/bin",
-            "home/tiny/公共", "home/tiny/图片", "home/tiny/音乐", "home/tiny/视频", "home/tiny/下载", "home/tiny/照片", "home/tiny/文档",
             "home/tiny/Public", "home/tiny/Pictures", "home/tiny/Music", "home/tiny/Videos", "home/tiny/Downloads",
             "home/tiny/Documents", "home/tiny/Photos",
             "usr/share/fonts/wpsm", "usr/share/fonts/yozom", "usr/share/fonts/androidm",
