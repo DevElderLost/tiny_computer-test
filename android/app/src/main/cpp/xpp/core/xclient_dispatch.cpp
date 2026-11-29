@@ -78,7 +78,10 @@ namespace xorg {
 void XClient::ProcAuthenticateRequest() {
     CHECK_REQUEST_SIZE(xConnClientPrefix);
     const auto req = GetRequestData<xConnClientPrefix>();
-    CHECK_MSG(req->byteOrder == 'l', "Unsupported byte order");
+    // libGL Gladio (build Winlator) membuka koneksi X sendiri dan mengirim awalan setup 12 byte dengan byteOrder = 0
+    // (server Java Winlator tidak memeriksanya). Little-endian tetap satu-satunya urutan yang didukung; nilai 0 hanya
+    // diterima selama Gladio aktif, tanpa itu koneksi ditolak di sini dan libGL Gladio gagal init (glXQueryExtension = 0).
+    CHECK_MSG(req->byteOrder == 'l' || (req->byteOrder == 0 && gladioActive()), "Unsupported byte order");
     CHECK_MSG(req->majorVersion == X_PROTOCOL, "Unsupported major version {}", req->majorVersion);
     CHECK_MSG(req->minorVersion == X_PROTOCOL_REVISION,
               "Unsupported minor version {}",
