@@ -39,7 +39,6 @@ import com.example.tiny_computer.controller.ControllerEditorActivity
 import com.example.tiny_computer.controls.ControllerMode
 import com.example.tiny_computer.controls.ProfileStore
 import com.example.tiny_computer.controls.WinlatorControlsGroup
-import com.example.tiny_computer.controls.WinlatorControlsPage
 import com.example.tiny_computer.core.Cfg
 import com.example.tiny_computer.core.Startup
 import com.example.tiny_computer.core.TinyEnv
@@ -100,13 +99,6 @@ fun ControllerScreen() {
     LaunchedEffect(gyroSens) {
         delay(150)
         if (ControllerPrefs.gyroSensitivity(ctx) != gyroSens) ControllerPrefs.setGyroSensitivity(ctx, gyroSens)
-    }
-
-    // potret: penetapan tombol = halaman penuh; lanskap (tab Winlator): tampil di kolom kanan yang kosong di samping daftar
-    val openPad = winPad
-    if (openPad != null && !(land && tab == 1)) {
-        WinlatorControlsPage(openPad, onBack = { winPad = null })
-        return
     }
 
     if (mappingOpen) {
@@ -238,7 +230,8 @@ fun ControllerScreen() {
     }
 
     // pengaturan controller gaya Winlator dipisah ke tab sendiri supaya tidak tercampur dengan pengaturan DroidDeck
-    val winlator: @Composable () -> Unit = { WinlatorControlsGroup { winPad = it } }
+    // penetapan tombol controller eksternal tampil inline di bawah daftar controller (bukan halaman/kolom terpisah)
+    val winlator: @Composable () -> Unit = { WinlatorControlsGroup(winPad, { winPad = it }, { winPad = null }) }
 
     // lanskap: rel tab di kiri + isi di kanan (sama dengan Pengaturan); potret: tombol tab di atas seperti semula
     if (land) {
@@ -263,25 +256,8 @@ fun ControllerScreen() {
                     } else {
                         Column(Modifier.fillMaxWidth()) { basics(); behaviour(); layoutGroup() }
                     }
-                } else if (wide) {
-                    Row(Modifier.fillMaxWidth()) {
-                        Column(Modifier.weight(1f)) { winlator() }
-                        Column(Modifier.weight(1f)) {
-                            if (openPad != null) androidx.compose.runtime.key(openPad) {
-                                WinlatorControlsPage(openPad, onBack = { winPad = null }, embedded = true)
-                            }
-                        }
-                    }
-                } else if (openPad == null) {
-                    Column(Modifier.fillMaxWidth()) { winlator() }
                 } else {
-                    // sempit: penetapan tombol menggantikan daftar di panel yang sama (tombol Back sistem juga menutupnya)
-                    Column(Modifier.fillMaxWidth()) {
-                        DeckButton(stringResource(R.string.ctrl_back), Modifier.padding(horizontal = 16.dp, vertical = 8.dp), primary = false) { winPad = null }
-                        androidx.compose.runtime.key(openPad) {
-                            WinlatorControlsPage(openPad, onBack = { winPad = null }, embedded = true)
-                        }
-                    }
+                    Column(Modifier.fillMaxWidth()) { winlator() }
                 }
             }
         }

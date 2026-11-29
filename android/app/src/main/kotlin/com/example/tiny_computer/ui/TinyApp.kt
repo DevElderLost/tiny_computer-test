@@ -433,20 +433,39 @@ private fun HomeScreen(onOpen: () -> Unit, onSettings: () -> Unit, onShowTermina
             modifier = Modifier.padding(horizontal = 22.dp, vertical = 12.dp),
         )
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-        ScreenTitle(
-            stringResource(R.string.tc_ui_app_title),
-            if (Startup.needsImport(ctx)) stringResource(R.string.tc_home_no_system_title) else Containers.name(TinyEnv.currentContainer),
+    val subtitle = if (Startup.needsImport(ctx)) stringResource(R.string.tc_home_no_system_title) else Containers.name(TinyEnv.currentContainer)
+    if (land) {
+        // lanskap: rel tab di kiri + isi di kanan (sama dengan Pengaturan); tombol Open desktop dan Custom scripts dipisah jadi dua tab
+        var homeTab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
+        val rail = listOf(
+            RailTab(0, stringResource(R.string.tc_home_start), Icons.Filled.Computer),
+            RailTab(1, stringResource(R.string.tc_cs_group), Icons.Filled.Terminal),
         )
-        if (land) {
-            // dua kolom: kartu mulai di kiri, info sesi di kanan; tinggi layar lanskap sempit
-            Row(Modifier.fillMaxWidth()) {
-                Column(Modifier.weight(1f)) { StartupNotice(); mainCard(); CustomScriptsGroup(onShowTerminal); note() }
-                Column(Modifier.weight(1f)) { session() }
+        LandscapeTabPane(
+            stringResource(R.string.tc_ui_app_title), rail, homeTab, { homeTab = it },
+            railSubtitle = subtitle,
+        ) {
+            if (homeTab == 0) {
+                // panel kanan hanya selebar layar dikurangi dua rel: dua kolom baru dipakai bila benar-benar lebar
+                androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
+                    if (maxWidth >= 720.dp) {
+                        Row(Modifier.fillMaxWidth()) {
+                            Column(Modifier.weight(1f)) { StartupNotice(); mainCard() }
+                            Column(Modifier.weight(1f)) { session(); note() }
+                        }
+                    } else {
+                        Column(Modifier.fillMaxWidth()) { StartupNotice(); mainCard(); session(); note() }
+                    }
+                }
+            } else {
+                CustomScriptsGroup(onShowTerminal)
             }
-        } else {
-            StartupNotice(); mainCard(); CustomScriptsGroup(onShowTerminal); session(); note()
         }
+        return
+    }
+    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+        ScreenTitle(stringResource(R.string.tc_ui_app_title), subtitle)
+        StartupNotice(); mainCard(); CustomScriptsGroup(onShowTerminal); session(); note()
     }
 }
 

@@ -59,6 +59,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.layout
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalLifecycleOwner
@@ -195,10 +196,11 @@ private fun openEditor(ctx: android.content.Context, profileId: Int) {
  * lamanya sudah dihapus. [onOpenController] membuka halaman pemetaan tombol satu controller.
  */
 @Composable
-fun WinlatorControlsGroup(onOpenController: (String) -> Unit) = WlTheme { WinlatorControlsGroupBody(onOpenController) }
+fun WinlatorControlsGroup(openPad: String?, onOpenController: (String) -> Unit, onClosePad: () -> Unit) =
+    WlTheme { WinlatorControlsGroupBody(openPad, onOpenController, onClosePad) }
 
 @Composable
-private fun WinlatorControlsGroupBody(onOpenController: (String) -> Unit) {
+private fun WinlatorControlsGroupBody(openPad: String?, onOpenController: (String) -> Unit, onClosePad: () -> Unit) {
     val ctx = LocalContext.current
     var enabled by remember { mutableStateOf(ProfileStore.enabled(ctx)) }
     var ext by remember { mutableStateOf(ProfileStore.externalEnabled(ctx)) }
@@ -216,14 +218,14 @@ private fun WinlatorControlsGroupBody(onOpenController: (String) -> Unit) {
                 }
             }
         }
-        if (enabled) ProfileSection(onOpenController)
+        if (enabled) ProfileSection(openPad, onOpenController, onClosePad)
     }
 }
 
 /** Isi pengaturan profil (dulu halaman Manage profiles), dipasang langsung di bawah saklar controller eksternal. */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-private fun ProfileSection(onOpenController: (String) -> Unit) {
+private fun ProfileSection(openPad: String?, onOpenController: (String) -> Unit, onClosePad: () -> Unit) {
     val ctx = LocalContext.current
     var rev by remember { mutableIntStateOf(0) }
     var resumeRev by remember { mutableIntStateOf(0) }
@@ -355,8 +357,15 @@ private fun ProfileSection(onOpenController: (String) -> Unit) {
             // controller yang baru tersambung belum punya binding sehingga tidak ikut tersimpan di berkas profil;
             // halaman penetapan tombol membuatnya sendiri di memori, jadi di sini cukup membukanya
             onOpen = { onOpenController(pad.id) },
-            onRemove = { p.controller(pad.id)?.let { c -> p.controllers.remove(c); p.save(ctx); PadSync.version++; rev++ } },
+            onRemove = {
+                p.controller(pad.id)?.let { c -> p.controllers.remove(c); p.save(ctx); PadSync.version++; rev++ }
+                if (openPad == pad.id) onClosePad()
+            },
         )
+    }
+    // penetapan tombol controller yang dipilih tampil langsung di bawah daftar controller eksternal (bukan halaman lain)
+    if (openPad != null && pads.any { it.id == openPad }) {
+        androidx.compose.runtime.key(openPad) { WinlatorControlsPage(openPad, onBack = onClosePad, embedded = true) }
     }
     dialog?.invoke()
 }
@@ -457,9 +466,9 @@ private fun EmptyControllers() {
 }
 
 /**
- * Penetapan tombol controller fisik [padId] (dibuka dari daftar controller eksternal di halaman Controller). Di potret
- * berupa halaman penuh; di lanskap [embedded] = true: dipasang di kolom kanan yang kosong di samping daftar, tanpa
- * scroll/ukuran penuhnya sendiri karena sudah berada di dalam kolom yang bisa digulir.
+ * Penetapan tombol controller fisik [padId] (dibuka dari daftar controller eksternal di halaman Controller). Dipasang
+ * langsung di bawah daftar controller eksternal ([embedded] = true, tanpa scroll/ukuran penuhnya sendiri karena sudah
+ * berada di dalam kolom yang bisa digulir); tombol Back di bawahnya menutup panel ini.
  */
 @Composable
 fun WinlatorControlsPage(padId: String, onBack: () -> Unit, embedded: Boolean = false) = WlTheme { WinlatorControlsPageBody(padId, onBack, embedded) }
@@ -482,7 +491,14 @@ private fun WinlatorControlsPageBody(padId: String, onBack: () -> Unit, embedded
     var waiting by remember(padId) { mutableStateOf(false) }
     var lastBind by remember { mutableIntStateOf(0) }
     fun commit() { p.save(ctx); lastBind++; PadSync.version++ }
-    val frame = if (embedded) Modifier.fillMaxWidth().padding(bottom = 24.dp)
+    // inline: induk (WinlatorControlsGroup) sudah memberi padding 16dp, sedangkan DeckGroup/ScreenTitle punya padding sendiri,
+    // jadi lebarnya diperlebar 16dp ke tiap sisi supaya sejajar dengan kartu di atasnya
+    val frame = if (embedded) Modifier.fillMaxWidth().layout { m, cs ->
+        val pad = 16.dp.roundToPx()
+        val w = cs.maxWidth + pad * 2
+        val pl = m.measure(cs.copy(minWidth = w, maxWidth = w))
+        layout(cs.maxWidth, pl.height) { pl.place(-pad, 0) }
+    }.padding(bottom = 8.dp)
     else Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)
     Column(frame) {
         ScreenTitle(c.name, stringResource(R.string.wl_ctrl_hint))
