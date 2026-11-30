@@ -26,6 +26,14 @@ ARCH="$(dpkg --print-architecture 2>/dev/null)"
 [ -f "$BWRAP" ] || fail "tiny-bwrap tidak ada di $DIR (buka ulang aplikasi lalu coba lagi)"
 chmod +x "$DIR/tiny-bwrap" "$DIR/tiny-flatpak" 2>/dev/null
 
+# Sistem hasil import / proot: bila perbaikan sekali jalan (symlink .l2s putus, groupadd/useradd terblokir audit)
+# belum sempat berjalan lewat tahap pertama kali desktop, jalankan sekarang; tanpa itu `apt install flatpak` gagal.
+REPAIR="$HOME/.local/share/tiny/system-repair.sh"
+if [ ! -f /var/lib/tiny/system-repair-v1.done ] && [ -f "$REPAIR" ]; then
+  echo "Menjalankan perbaikan sistem sekali jalan..."
+  bash "$REPAIR" || fail "perbaikan sistem gagal; periksa koneksi internet lalu coba lagi"
+fi
+
 step 2 "Memperbarui daftar paket"
 sudo apt-get update || fail "apt update gagal; periksa koneksi internet"
 

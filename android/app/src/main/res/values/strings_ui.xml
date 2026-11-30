@@ -293,6 +293,9 @@
     <!-- Peringatan sengaja hanya berbahasa Inggris (sesuai permintaan), jadi tidak diterjemahkan -->
     <string name="tc_extras_no_internet" translatable="false">Internet is not active. Turn on Wi-Fi or mobile data, then tap Open desktop again to finish installing Wayland and microphone support.</string>
     <string name="tc_extras_failed" translatable="false">Installing Wayland and microphone support failed. Check your internet connection, then tap Open desktop again.</string>
+    <string name="tc_repair_running" translatable="false">Checking the system (first run only)…</string>
+    <string name="tc_repair_no_internet" translatable="false">Internet is not active. Turn on Wi-Fi or mobile data, then tap Open desktop again to finish the one-time system repair.</string>
+    <string name="tc_repair_failed" translatable="false">The one-time system repair could not download the files it needs. Check your internet connection, then tap Open desktop again.</string>
     <!-- Controller layar bergaya DroidDeck: warna, mapping tombol, editor posisi -->
     <string name="ctrl_color">Color</string>
     <string name="ctrl_color_hint">Tint of the on-screen buttons</string>

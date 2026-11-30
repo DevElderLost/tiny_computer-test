@@ -115,6 +115,7 @@ object FlatpakManager {
      */
     fun beginSetup(ctx: Context): String? {
         stageFiles(ctx)?.let { return it }
+        SystemRepair.stage(ctx) // skrip pasang memanggilnya bila perbaikan sekali jalan belum sempat berjalan
         File(hostDir(), "setup.done").delete()
         File(hostDir(), "setup.failed").delete()
         // saklar Pengaturan > Log: keluaran skrip pasang ikut ditulis ke Download/Wayland-logs (launch-*-flatpak-setup.log)

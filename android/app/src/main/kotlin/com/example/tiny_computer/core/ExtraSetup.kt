@@ -23,6 +23,8 @@ import java.nio.file.LinkOption
  *  - alsa-utils        : `aplay` / `arecord` / `alsamixer` untuk menguji suara
  *  - libxkbcommon-x11-0: pustaka keyboard xkb untuk klien X11 (winit/Rust seperti PhotoCraft, Qt xcb). Tanpa ini aplikasi
  *                        keluar sendiri sebelum membuat window: layar tetap hitam dan sesi Shortcut berakhir.
+ * Sebelum paket dipasang, [SystemRepair] memperbaiki gangguan rootfs (symlink .l2s menggantung, groupadd/useradd yang
+ * terblokir antarmuka audit) SEKALI saja, supaya `apt install` tidak gagal di skrip postinst.
  * Semuanya dipasang ONLINE lewat apt (butuh internet sekali, saat instalasi pertama). Hanya paket yang
  * BELUM terpasang yang dipasang, sehingga peluncuran berikutnya tidak butuh internet.
  *
@@ -75,6 +77,9 @@ object ExtraSetup {
         }.getOrNull()
     }
 
+    /** Ada yang harus dikerjakan tahap ini: paket yang kurang dan/atau perbaikan sistem sekali jalan. */
+    fun pending(): Boolean = SystemRepair.needed() || missing().isNotEmpty()
+
     /**
      * Ada jaringan aktif yang berkemampuan internet. Penanda VALIDATED sengaja TIDAK disyaratkan: ROM tanpa layanan Google
      * (atau jaringan dengan DNS pribadi / VPN / portal) tidak pernah menandai jaringan sebagai tervalidasi walau apt
@@ -113,11 +118,28 @@ object ExtraSetup {
      * gagal (internet mati, koneksi putus, atau paket tidak ditemukan). Dipanggil di thread latar.
      */
     fun run(ctx: Context): String? {
+        val repair = SystemRepair.needed()
         val need = missing()
-        if (need.isEmpty()) return null
+        if (!repair && need.isEmpty()) return null
         Rootfs.percent = -1
-        Rootfs.statusText = "installingExtras"
 
+        // 1) perbaikan sistem sekali jalan; harus lebih dulu karena apt install bisa gagal di postinst tanpa itu.
+        // Hanya "butuh internet tetapi unduhan gagal" yang menghentikan tahap ini; galat lain bersifat upaya terbaik.
+        if (repair) {
+            Rootfs.statusText = "repairingSystem"
+            val cmd = SystemRepair.command(ctx)
+            if (cmd != null) {
+                val code = runInTerminal(ctx, cmd)
+                Log.i(TAG, "perbaikan sistem kode=$code, masih perlu=${SystemRepair.needed()}")
+                if (code == -2 || code == SystemRepair.EXIT_NEEDS_INTERNET) {
+                    return ctx.getString(if (internetActive(ctx)) R.string.tc_repair_failed else R.string.tc_repair_no_internet)
+                }
+            }
+        }
+        if (need.isEmpty()) return null
+
+        // 2) paket Wayland + mikrofon
+        Rootfs.statusText = "installingExtras"
         if (!internetActive(ctx)) return ctx.getString(R.string.tc_extras_no_internet)
         // `;` bukan `&&`: apt update bisa berstatus gagal hanya karena satu mirror, padahal daftar paket sudah cukup untuk install
         val code = runInTerminal(ctx, "sudo apt update; sudo apt install -y ${need.joinToString(" ")}")
