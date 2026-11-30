@@ -11,6 +11,33 @@ import os, re, subprocess, sys, tempfile
 
 TOLERANT = {"src/freedreno/vulkan/tu_shader.cc"}
 
+# Hunk yang konteksnya berubah antar versi Mesa: bila patch gagal untuk berkas ini, hunk yang gagal diganti dengan
+# substitusi regex. (regex, pengganti, penanda "sudah diterapkan"). Regex harus cocok TEPAT satu kali.
+FALLBACKS = {
+    # Mesa 25.1.0: `if (wsi->sw)` di wsi_common_queue_present tanpa kurung kurawal -> konteks hunk tidak cocok.
+    "src/vulkan/wsi/wsi_common.c": [
+        (r"if \(wsi->sw\)(\s*\{?\s*wsi->WaitForFences)",
+         r"if (wsi->sw || (wsi->is_tu_kgsl && (swapchain->dma_buf_semaphore == VK_NULL_HANDLE)))\1",
+         "wsi->is_tu_kgsl && (swapchain->dma_buf_semaphore"),
+    ],
+}
+
+
+def try_fallback(tree, name):
+    path = os.path.join(tree, name)
+    if name not in FALLBACKS or not os.path.isfile(path):
+        return False
+    text = open(path, encoding="utf-8").read()
+    for regex, repl, marker in FALLBACKS[name]:
+        if marker in text:
+            continue
+        if len(re.findall(regex, text)) != 1:
+            print(f"fallback {name}: regex tidak cocok tepat 1 kali")
+            return False
+        text = re.sub(regex, repl, text, count=1)
+    open(path, "w", encoding="utf-8").write(text)
+    return True
+
 def main():
     patch_file, tree = sys.argv[1], sys.argv[2]
     text = open(patch_file, encoding="utf-8").read()
@@ -31,6 +58,8 @@ def main():
         out = (r.stdout + r.stderr).strip()
         if r.returncode == 0:
             print(f"OK       {name}")
+        elif try_fallback(tree, name):
+            print(f"OK       {name} (fallback regex)\n{out}")
         elif name in TOLERANT:
             print(f"SKIP     {name} (boleh gagal)\n{out}")
         else:
