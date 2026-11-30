@@ -27,13 +27,61 @@ on:
         description: "Suffix opsional untuk nama APK (contoh: targetSdk35)"
         required: false
         default: ""
+      build_turnip:
+        description: "Bangun Turnip Mesa 25.1.0 / 26 / 27 (extra/turnip-mesa) dan sertakan di APK"
+        required: false
+        type: boolean
+        default: true
       release_tag:
         description: "Tag release di Cateners/tiny_container untuk ambil jniLibs.zip & patch.tar.gz. Default v1.1.0 -- JANGAN pakai 'latest', upstream sudah rename repo & rilis v4.0.0 sudah tidak menyertakan patch.tar.gz lagi."
         required: true
         default: "v1.1.0"
 
 jobs:
+  # ---- Turnip Linux (glibc aarch64) dari Mesa 25.1.0, 26 (rilis terbaru), 27 (rilis terbaru) + extra/turnip.patch ----
+  # Native di runner arm64 (tanpa QEMU), di dalam kontainer Debian yang sama dengan rootfs. Tiap versi = satu job; yang gagal
+  # (mis. turnip.patch belum cocok dengan Mesa itu) hanya dilewati, build APK tetap jalan dengan versi yang berhasil.
+  # Hasil di-cache berdasarkan commit Mesa yang di-resolve + isi patch/skrip, jadi "26"/"27" otomatis ikut rilis terbaru.
+  turnip:
+    name: Turnip Mesa ${{ matrix.mesa }}
+    if: ${{ github.event_name == 'push' || inputs.build_turnip }}
+    runs-on: ubuntu-24.04-arm
+    continue-on-error: true
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        mesa: ["25.1.0", "26", "27"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve versi Mesa
+        id: ver
+        run: sh extra/turnip-mesa/resolve-version.sh "${{ matrix.mesa }}" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Cache Turnip
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: /tmp/turnip-out
+          key: turnip-mesa-${{ matrix.mesa }}-${{ steps.ver.outputs.rev }}-${{ hashFiles('extra/turnip.patch', 'extra/turnip-mesa/**') }}
+
+      - name: Build Turnip (Mesa ${{ matrix.mesa }} -> ${{ steps.ver.outputs.ref }})
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: sh extra/turnip-mesa/build.sh "${{ matrix.mesa }}" /tmp/turnip-out
+
+      - name: Upload Turnip
+        uses: actions/upload-artifact@v4
+        with:
+          name: turnip-linux-${{ matrix.mesa }}
+          path: /tmp/turnip-out/*.tzst
+          if-no-files-found: error
+
   build:
+    # Turnip opsional: tetap jalan walau job turnip gagal/dilewati.
+    needs: turnip
+    if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     # Kalau trigger-nya push -> selalu build RELEASE (unsigned kalau secret keystore kosong) & desktop_env xfce.
     # Kalau trigger-nya manual (workflow_dispatch) -> pakai input yang diisi user, fallback ke default kalau kosong.
@@ -198,6 +246,33 @@ jobs:
             rm -rf /tmp/tinyaudio-out/*
             echo "::warning::Build plugin ALSA tinyaudio gagal; APK memakai jalur pulseaudio (audio langsung tidak tersedia)."
           }
+
+      # ---- Turnip Mesa tambahan (job turnip di atas) -> assets/linux_turnip/*.tzst ----
+      # Aplikasi memasangnya ke daftar driver Vulkan Linux (Pengaturan -> Driver) saat dibuka. Tanpa berkas ini
+      # tidak ada yang berubah: tetap hanya libvulkan_freedreno.so bawaan patch.tzst.
+      - name: Ambil Turnip Mesa (25.1.0 / 26 / 27)
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: turnip-linux-*
+          path: /tmp/turnip-dl
+          merge-multiple: true
+
+      - name: Taruh Turnip ke assets/linux_turnip
+        run: |
+          sudo apt-get install -y zstd
+          mkdir -p android/app/src/main/assets/linux_turnip
+          n=0
+          for f in /tmp/turnip-dl/turnip-mesa-*.tzst; do
+            [ -f "$f" ] || continue
+            zstd -t "$f" && cp "$f" android/app/src/main/assets/linux_turnip/ && n=$((n+1))
+          done
+          if [ "$n" -eq 0 ]; then
+            echo "::warning::Tidak ada Turnip Mesa tambahan; APK hanya membawa libvulkan_freedreno.so bawaan patch.tzst."
+            rmdir android/app/src/main/assets/linux_turnip 2>/dev/null || true
+          else
+            ls -lh android/app/src/main/assets/linux_turnip
+          fi
 
       # AGP/AAPT meng-gunzip asset berakhiran .gz lalu membuang akhiran-nya (patch.tar.gz -> patch.tar).
       # Supaya tidak bergantung pada perilaku itu, patch dari rilis dikonversi di sini: tar.gz -> tar.zst,

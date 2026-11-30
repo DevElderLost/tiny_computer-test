@@ -56,6 +56,11 @@ fun DriverGroup() {
     var androidSel by remember { mutableStateOf(Cfg.androidDriver) }
     var vortekList by remember { mutableStateOf(VulkanDrivers.installedVortek(ctx)) }
     var vortekSel by remember { mutableStateOf(Cfg.vortekDriver) }
+    // Turnip Mesa bawaan APK mungkin baru selesai dipasang (MainApplication) saat halaman ini dibuka: muat ulang daftarnya.
+    LaunchedEffect(Unit) {
+        withContext(Dispatchers.IO) { VulkanDrivers.installBundledLinux(ctx) }
+        linux = VulkanDrivers.installedLinux(ctx)
+    }
     var busy by remember { mutableStateOf(false) }
     var vortekBusy by remember { mutableStateOf(false) }
 

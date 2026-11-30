@@ -36,6 +36,7 @@ object VulkanDrivers {
     private const val ICD = "icd.json"
     private const val META = "meta.json"
     private const val MAX_BYTES = 512L shl 20
+    private const val BUNDLED_DIR = "linux_turnip"
 
     class Result(val linuxId: String?, val androidId: String?)
 
@@ -187,6 +188,35 @@ object VulkanDrivers {
         }
     }
 
+    /**
+     * Pasang Turnip Linux (Mesa 25.1.0 / 26 / 27) yang dibawa APK di `assets/linux_turnip/turnip-mesa-<versi>.tzst`
+     * (dibuat CI, lihat extra/turnip-mesa) ke daftar driver Linux. Id = nama berkas tanpa ekstensi, jadi aman dipanggil
+     * berkali-kali: yang sudah terpasang dilewati. Driver bawaan lama (patch.tzst) tidak disentuh dan tetap menjadi
+     * pilihan "Otomatis". Mengembalikan id yang baru terpasang.
+     */
+    @Synchronized
+    fun installBundledLinux(ctx: Context): List<String> {
+        val names = ctx.assets.list(BUNDLED_DIR)?.filter { it.endsWith(".tzst") }?.sorted() ?: return emptyList()
+        val added = mutableListOf<String>()
+        for (n in names) {
+            val id = sanitize(n.removeSuffix(".tzst"))
+            if (isLinuxInstalled(ctx, id)) continue
+            val stage = File(ctx.cacheDir, "drv-${System.nanoTime()}")
+            try {
+                stage.mkdirs()
+                ctx.assets.open("$BUNDLED_DIR/$n").use { extractStream(it, true, stage) }
+                installLinux(ctx, stage, n.removeSuffix(".tzst"), forceId = id)?.let { added += it }
+                    ?: Log.w(TAG, "Turnip bawaan $n bukan driver Linux yang valid")
+            } catch (e: Exception) {
+                Log.w(TAG, "Turnip bawaan $n gagal dipasang", e)
+            } finally {
+                stage.deleteRecursively()
+            }
+        }
+        if (added.isNotEmpty()) Log.i(TAG, "Turnip bawaan terpasang: $added")
+        return added
+    }
+
     private fun safeDir(root: File, rel: String): File {
         val d = File(root, rel.trim().trim('/')).canonicalFile
         require(d.path.startsWith(root.canonicalPath + File.separator) && d.isDirectory) { "Path di manifest tidak valid: $rel" }
@@ -196,8 +226,11 @@ object VulkanDrivers {
     // ------------------------------------------------------------------ ekstraksi aman (anti zip-slip, batas ukuran)
 
     private fun extract(ctx: Context, uri: Uri, name: String, dest: File) {
-        val tar = name.endsWith(".tzst", true) || name.endsWith(".tar.zst", true)
         val input = ctx.contentResolver.openInputStream(uri) ?: throw IOException("tidak bisa membuka $uri")
+        extractStream(input, name.endsWith(".tzst", true) || name.endsWith(".tar.zst", true), dest)
+    }
+
+    private fun extractStream(input: java.io.InputStream, tar: Boolean, dest: File) {
         var total = 0L
         val root = dest.canonicalFile
         fun sink(entryName: String, copy: (java.io.OutputStream) -> Unit) {
@@ -230,14 +263,15 @@ object VulkanDrivers {
 
     // ------------------------------------------------------------------ Linux (glibc)
 
-    private fun installLinux(ctx: Context, dir: File, displayName: String): String? {
+    private fun installLinux(ctx: Context, dir: File, displayName: String, forceId: String? = null): String? {
         val so = dir.listFiles()?.firstOrNull { it.isFile && it.name.startsWith("libvulkan_freedreno") && it.name.endsWith(".so") } ?: return null
         if (!isAarch64Elf(so)) return null
         if (!containsAscii(so, "libc.so.6")) return null // build bionic = driver Android, bukan Linux
         val zipMeta = File(dir, META).takeIf { it.isFile }?.let { runCatching { JSONObject(it.readText()) }.getOrNull() }
         val name = zipMeta?.optString("name", "").orEmpty().ifEmpty { displayName.removeSuffix(".zip").removeSuffix(".tzst").removeSuffix(".tar.zst") }
         val root = linuxRoot(ctx).apply { mkdirs() }
-        val id = uniqueId(root, sanitize(name))
+        val id = forceId ?: uniqueId(root, sanitize(name))
+        if (forceId != null) File(root, id).deleteRecursively()
         val tmp = File(root, ".tmp-${System.nanoTime()}").apply { mkdirs() }
         return try {
             so.copyTo(File(tmp, LIB), overwrite = true)
