@@ -446,6 +446,13 @@ void XWindowSwapchain_presentImage(XWindowSwapchain* swapchain, VkContext* conte
     pthread_mutex_unlock(&context->queueMutex);
     { static int submits = 0; submits++; if (submits <= 5 || submitResult != VK_SUCCESS) vortekLog("present: vkQueueSubmit #%d hasil=%d wait=%u", submits, (int)submitResult, waitSemaphoreCount); }
 
+    // Salinan ke window image berjalan asinkron di GPU (setelah menunggu semaphore render aplikasi). Compositor X++
+    // membaca AHB window yang sama begitu updateWindowContent dipanggil; tanpa menunggu salinan selesai ia bisa
+    // membaca frame yang baru separuh tertulis atau frame lama -> glitch/kedip saat layar sering berubah.
+    // Timeout 200 ms supaya present tidak pernah menggantung; setIdleImageThread menunggu fence yang sama lagi (aman).
+    if (submitResult == VK_SUCCESS)
+        vulkanWrapper.vkWaitForFences(swapchain->device, 1, &swapchainImage->fence, VK_TRUE, 200000000ull);
+
     (*swapchain->jmethods->env)->CallVoidMethod(swapchain->jmethods->env, swapchain->jmethods->obj,
                                                 swapchain->jmethods->updateWindowContent, swapchain->windowId);
 
