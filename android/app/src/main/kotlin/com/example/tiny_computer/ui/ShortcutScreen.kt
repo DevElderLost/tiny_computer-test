@@ -218,8 +218,8 @@ fun ShortcutScreen(onLaunch: (String) -> Unit, onShowTerminal: () -> Unit = {}) 
                     columns = if (iconMode) GridCells.Adaptive(minSize = ICON_TILE_MIN) else GridCells.Adaptive(minSize = 280.dp),
                     modifier = Modifier.fillMaxWidth().weight(1f),
                     contentPadding = PaddingValues(horizontal = 12.dp, vertical = 8.dp),
-                    horizontalArrangement = Arrangement.spacedBy(if (iconMode) 6.dp else 8.dp),
-                    verticalArrangement = Arrangement.spacedBy(if (iconMode) 6.dp else 4.dp),
+                    horizontalArrangement = Arrangement.spacedBy(if (iconMode) 4.dp else 8.dp),
+                    verticalArrangement = Arrangement.spacedBy(if (iconMode) 4.dp else 2.dp),
                 ) {
                     if (visible.isEmpty()) {
                         item(key = "empty", span = { GridItemSpan(maxLineSpan) }) {
@@ -344,10 +344,10 @@ private fun AppTile(app: DesktopApps.App, label: String, dimmed: Boolean, onClic
 }
 
 /** Lebar minimum kotak ikon di mode ikon: makin kecil, makin banyak kolom dan makin kecil tiap ikon (dulu 76 dp). */
-private val ICON_TILE_MIN = 64.dp
+private val ICON_TILE_MIN = 46.dp
 
 /** Jarak gambar ikon ke tepi kotaknya, sebagai pecahan ukuran kotak (dulu 0,12): lebih besar = gambar lebih kecil. */
-private const val ICON_TILE_INSET = 0.18f
+private const val ICON_TILE_INSET = 0.16f
 
 /** Mode daftar: ikon kecil + nama (satu baris) + keterangan; ketuk = jalankan, tekan lama = pengaturan. */
 @OptIn(ExperimentalFoundationApi::class)
@@ -364,7 +364,7 @@ private fun AppRow(app: DesktopApps.App, label: String, dimmed: Boolean, onClick
             .padding(horizontal = 6.dp, vertical = 5.dp),
         verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp),
     ) {
-        AppIcon(app, 44.dp, label)
+        AppIcon(app, 34.dp, label)
         Column(Modifier.weight(1f)) {
             Text(label, fontSize = 14.sp, fontWeight = FontWeight.SemiBold, color = pal.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
             if (app.comment.isNotBlank()) {

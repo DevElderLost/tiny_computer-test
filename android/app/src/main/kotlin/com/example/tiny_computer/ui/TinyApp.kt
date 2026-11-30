@@ -34,6 +34,8 @@ import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.safeDrawing
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.layout.windowInsetsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.horizontalScroll
 import androidx.compose.material3.NavigationRail
 import androidx.compose.material3.NavigationRailItem
 import androidx.compose.material3.NavigationRailItemDefaults
@@ -104,14 +106,24 @@ private const val INSTALL_WAIT_MS = 30 * 60 * 1000L
 
 private enum class Page(val icon: ImageVector, val label: Int) {
     HOME(Icons.Filled.Computer, R.string.tc_nav_home),
-    SHORTCUT(Icons.Filled.Apps, R.string.tc_nav_shortcut),
     TERMINAL(Icons.Filled.Terminal, R.string.tc_nav_terminal),
     CONTROLLER(Icons.Filled.SportsEsports, R.string.tc_nav_controller),
-    FLATHUB(Icons.Filled.Store, R.string.tc_nav_flathub),
 }
 
-/** Tab yang tampil: Flathub hanya bila saklarnya di Pengaturan menyala. */
-private fun visiblePages(): List<Page> = Page.values().filter { it != Page.FLATHUB || FlatpakManager.enabled }
+/** Menu navigasi utama: hanya Desktop, Terminal, Controller. Shortcut dan Flathub pindah jadi tab di halaman Desktop ([HomeTab]). */
+private fun visiblePages(): List<Page> = Page.values().toList()
+
+/**
+ * Tab di dalam halaman Desktop (rel kiri di lanskap, deretan chip kecil di potret). Urutan rel: Open desktop,
+ * Custom scripts, lalu Shortcut dan Flathub di bawahnya. Flathub hanya tampil bila saklarnya di Pengaturan menyala.
+ * Di potret Custom scripts tetap satu kolom dengan kartu Open desktop, jadi [SCRIPTS] dipetakan ke [START].
+ */
+private object HomeTab {
+    const val START = 0
+    const val SCRIPTS = 1
+    const val SHORTCUT = 2
+    const val FLATHUB = 3
+}
 
 /**
  * Kerangka UI Compose: navigasi (Desktop, Shortcut, Terminal, Controller, Pengaturan). Pemasangan sistem dan start
@@ -123,6 +135,9 @@ fun TinyApp() {
     val ctx = LocalContext.current
     var page by remember { mutableIntStateOf(Page.HOME.ordinal) }
     var showSettings by remember { mutableStateOf(false) }
+    var homeTab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(HomeTab.START) }
+    // buka halaman Desktop pada tab tertentu (mis. kembali ke tab Shortcut setelah pemasangan AppImage selesai)
+    val showHome: (Int) -> Unit = { tab -> homeTab = tab; showSettings = false; page = Page.HOME.ordinal }
     val phase = Startup.phase
 
     val openDesktop = { ctx.startActivity(Intent(ctx, DisplayActivity::class.java)) }
@@ -191,7 +206,7 @@ fun TinyApp() {
         while (System.currentTimeMillis() < deadline) {
             if (withContext(Dispatchers.IO) { AppImageInstaller.isDone(id) }) {
                 delay(INSTALL_DONE_PAUSE_MS)
-                if (page == Page.TERMINAL.ordinal) page = Page.SHORTCUT.ordinal
+                if (page == Page.TERMINAL.ordinal) showHome(HomeTab.SHORTCUT)
                 // shell kontainer ikut dimatikan; bila desktop sedang berjalan di kontainer yang sama, biarkan hidup
                 if (!Launcher.guiStarted) Launcher.shutdownTerminal()
                 AppImageInstaller.stopWatching(id)
@@ -210,7 +225,7 @@ fun TinyApp() {
         while (System.currentTimeMillis() < deadline) {
             if (withContext(Dispatchers.IO) { CustomScripts.isDone(id) }) {
                 delay(INSTALL_DONE_PAUSE_MS)
-                if (page == Page.TERMINAL.ordinal) page = Page.HOME.ordinal
+                if (page == Page.TERMINAL.ordinal) showHome(HomeTab.START)
                 // bila desktop sedang berjalan di kontainer yang sama, biarkan hidup
                 if (!Launcher.guiStarted) Launcher.shutdownTerminal()
                 CustomScripts.stopWatching(id)
@@ -230,7 +245,7 @@ fun TinyApp() {
             if (withContext(Dispatchers.IO) { AppImageInstaller.isRemoved(id) }) {
                 withContext(Dispatchers.IO) { AppImageInstaller.finishRemove(id) }
                 delay(INSTALL_DONE_PAUSE_MS)
-                if (page == Page.TERMINAL.ordinal) page = Page.SHORTCUT.ordinal
+                if (page == Page.TERMINAL.ordinal) showHome(HomeTab.SHORTCUT)
                 if (!Launcher.guiStarted) Launcher.shutdownTerminal()
                 AppImageInstaller.stopWatchingRemove(id)
                 return@LaunchedEffect
@@ -248,7 +263,7 @@ fun TinyApp() {
         while (System.currentTimeMillis() < deadline) {
             if (withContext(Dispatchers.IO) { FlatpakManager.isSetupDone() }) {
                 delay(INSTALL_DONE_PAUSE_MS)
-                if (page == Page.TERMINAL.ordinal) page = Page.FLATHUB.ordinal
+                if (page == Page.TERMINAL.ordinal) showHome(HomeTab.FLATHUB)
                 if (!Launcher.guiStarted) Launcher.shutdownTerminal()
                 FlatpakManager.stopWatchingSetup()
                 return@LaunchedEffect
@@ -270,6 +285,7 @@ fun TinyApp() {
         TinyShell(
             page, { page = it; showSettings = false }, requestDesktop, requestApp, { showSettings = true },
             phase == Startup.Phase.DONE, showSettings, { showSettings = false },
+            homeTab, { homeTab = it; showSettings = false },
         )
         if (phase == Startup.Phase.RUNNING || phase == Startup.Phase.FAILED) StartupOverlay(onClose = { Startup.dismiss() })
     }
@@ -279,6 +295,7 @@ fun TinyApp() {
 private fun TinyShell(
     page: Int, onPage: (Int) -> Unit, onOpenDesktop: () -> Unit, onLaunchApp: (String) -> Unit,
     onOpenSettings: () -> Unit, started: Boolean, showSettings: Boolean, onCloseSettings: () -> Unit,
+    homeTab: Int, onHomeTab: (Int) -> Unit,
 ) {
     val pal = LocalPalette.current
     val landscape = isLandscape()
@@ -286,12 +303,13 @@ private fun TinyShell(
     val imeOpen = WindowInsets.ime.getBottom(LocalDensity.current) > 0
     val content: @Composable () -> Unit = {
         if (showSettings) SettingsPage()
-        else when (Page.values()[page].takeIf { it != Page.FLATHUB || FlatpakManager.enabled } ?: Page.HOME) {
-            Page.HOME -> HomeScreen(onOpenDesktop, onOpenSettings, onShowTerminal = { onPage(Page.TERMINAL.ordinal) })
-            Page.SHORTCUT -> ShortcutScreen(onLaunchApp, onShowTerminal = { onPage(Page.TERMINAL.ordinal) })
+        else when (Page.values().getOrNull(page) ?: Page.HOME) {
+            Page.HOME -> HomeScreen(
+                onOpenDesktop, onOpenSettings, onLaunchApp, homeTab, onHomeTab,
+                onShowTerminal = { onPage(Page.TERMINAL.ordinal) },
+            )
             Page.TERMINAL -> if (started) TerminalScreen() else TerminalGate()
             Page.CONTROLLER -> ControllerScreen()
-            Page.FLATHUB -> FlathubScreen(onLaunchApp)
         }
     }
 
@@ -354,7 +372,10 @@ private fun TinyShell(
 }
 
 @Composable
-private fun HomeScreen(onOpen: () -> Unit, onSettings: () -> Unit, onShowTerminal: () -> Unit) {
+private fun HomeScreen(
+    onOpen: () -> Unit, onSettings: () -> Unit, onLaunchApp: (String) -> Unit,
+    homeTab: Int, onHomeTab: (Int) -> Unit, onShowTerminal: () -> Unit,
+) {
     val pal = LocalPalette.current
     val ctx = LocalContext.current
     val land = isLandscape()
@@ -434,18 +455,27 @@ private fun HomeScreen(onOpen: () -> Unit, onSettings: () -> Unit, onShowTermina
         )
     }
     val subtitle = if (Startup.needsImport(ctx)) stringResource(R.string.tc_home_no_system_title) else Containers.name(TinyEnv.currentContainer)
+    val flathubOn = FlatpakManager.enabled
+    // Flathub dimatikan di Pengaturan saat tabnya sedang terbuka: kembali ke tab pertama
+    val tab = if (homeTab == HomeTab.FLATHUB && !flathubOn) HomeTab.START else homeTab
     if (land) {
-        // lanskap: rel tab di kiri + isi di kanan (sama dengan Pengaturan); tombol Open desktop dan Custom scripts dipisah jadi dua tab
-        var homeTab by androidx.compose.runtime.saveable.rememberSaveable { mutableIntStateOf(0) }
-        val rail = listOf(
-            RailTab(0, stringResource(R.string.tc_home_start), Icons.Filled.Computer),
-            RailTab(1, stringResource(R.string.tc_cs_group), Icons.Filled.Terminal),
+        // lanskap: rel tab di kiri + isi di kanan (sama dengan Pengaturan); Open desktop, Custom scripts, Shortcut, Flathub
+        // jadi tab rel. Shortcut dan Flathub adalah halaman penuh (header + gulir sendiri): bare.
+        val rail = listOfNotNull(
+            RailTab(HomeTab.START, stringResource(R.string.tc_home_start), Icons.Filled.Computer),
+            RailTab(HomeTab.SCRIPTS, stringResource(R.string.tc_cs_group), Icons.Filled.Terminal),
+            RailTab(HomeTab.SHORTCUT, stringResource(R.string.tc_nav_shortcut), Icons.Filled.Apps, bare = true),
+            if (flathubOn) RailTab(HomeTab.FLATHUB, stringResource(R.string.tc_nav_flathub), Icons.Filled.Store, bare = true) else null,
         )
         LandscapeTabPane(
-            stringResource(R.string.tc_ui_app_title), rail, homeTab, { homeTab = it },
+            stringResource(R.string.tc_ui_app_title), rail, tab, onHomeTab,
             railSubtitle = subtitle,
         ) {
-            if (homeTab == 0) {
+            if (tab == HomeTab.SHORTCUT) {
+                ShortcutScreen(onLaunchApp, onShowTerminal)
+            } else if (tab == HomeTab.FLATHUB) {
+                FlathubScreen(onLaunchApp)
+            } else if (tab == HomeTab.START) {
                 // panel kanan hanya selebar layar dikurangi dua rel: dua kolom baru dipakai bila benar-benar lebar
                 androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
                     if (maxWidth >= 720.dp) {
@@ -463,9 +493,49 @@ private fun HomeScreen(onOpen: () -> Unit, onSettings: () -> Unit, onShowTermina
         }
         return
     }
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-        ScreenTitle(stringResource(R.string.tc_ui_app_title), subtitle)
-        StartupNotice(); mainCard(); CustomScriptsGroup(onShowTerminal); session(); note()
+    // potret: deretan chip kecil (ikon + nama) di atas; Custom scripts tetap satu kolom dengan kartu Open desktop
+    val chips = listOfNotNull(
+        RailTab(HomeTab.START, stringResource(R.string.tc_nav_home), Icons.Filled.Computer),
+        RailTab(HomeTab.SHORTCUT, stringResource(R.string.tc_nav_shortcut), Icons.Filled.Apps),
+        if (flathubOn) RailTab(HomeTab.FLATHUB, stringResource(R.string.tc_nav_flathub), Icons.Filled.Store) else null,
+    )
+    val chipSelected = if (tab == HomeTab.SCRIPTS) HomeTab.START else tab
+    Column(Modifier.fillMaxSize()) {
+        HomeTabChips(chips, chipSelected, onHomeTab)
+        when (chipSelected) {
+            HomeTab.SHORTCUT -> ShortcutScreen(onLaunchApp, onShowTerminal)
+            HomeTab.FLATHUB -> FlathubScreen(onLaunchApp)
+            else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+                ScreenTitle(stringResource(R.string.tc_ui_app_title), subtitle)
+                StartupNotice(); mainCard(); CustomScriptsGroup(onShowTerminal); session(); note()
+            }
+        }
+    }
+}
+
+/** Tab halaman Desktop di potret: deretan chip berisi ikon + nama, bisa digeser ke samping bila tidak muat. */
+@Composable
+private fun HomeTabChips(tabs: List<RailTab>, selected: Int, onSelect: (Int) -> Unit) {
+    val pal = LocalPalette.current
+    val shape = RoundedCornerShape(50)
+    Row(
+        Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 16.dp, vertical = 8.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        tabs.forEach { t ->
+            val sel = t.id == selected
+            val tint = if (sel) pal.signal else pal.onSurfaceVariant
+            Row(
+                Modifier.clip(shape).background(if (sel) pal.signal.copy(alpha = 0.16f) else Color.Transparent, shape)
+                    .border(1.dp, if (sel) pal.signal else pal.line2, shape)
+                    .clickable { onSelect(t.id) }.padding(horizontal = 11.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically,
+            ) {
+                Icon(t.icon, null, tint = tint, modifier = Modifier.size(20.dp))
+                Spacer(Modifier.width(6.dp))
+                Text(t.title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = tint, maxLines = 1)
+            }
+        }
     }
 }
 

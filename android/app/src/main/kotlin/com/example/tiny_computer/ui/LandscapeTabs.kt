@@ -76,8 +76,12 @@ fun LandscapeSplitPanels(
     }
 }
 
-/** Satu tab pada rel lanskap: [id] dikembalikan ke onSelect, [title] sudah berupa teks yang siap tampil. */
-class RailTab(val id: Int, val title: String, val icon: ImageVector)
+/**
+ * Satu tab pada rel lanskap: [id] dikembalikan ke onSelect, [title] sudah berupa teks yang siap tampil.
+ * [bare] = true: isinya halaman penuh yang punya header dan gulir sendiri (mis. Shortcut, Flathub), jadi panel kanan
+ * tidak menambah header ikon + judul dan tidak membungkusnya dengan gulir vertikal.
+ */
+class RailTab(val id: Int, val title: String, val icon: ImageVector, val bare: Boolean = false)
 
 /**
  * Tata letak tab lanskap bergaya Winlator Ludashi (ContainerEditorV2 / LandscapeContainerOverview): rel kategori di
@@ -127,6 +131,16 @@ fun LandscapeTabPane(
             Modifier.weight(1f).fillMaxHeight(), shape = panel, color = MaterialTheme.colorScheme.surface,
             border = BorderStroke(1.dp, pal.line),
         ) {
+            if (active.bare) {
+                // halaman penuh dengan header + gulir sendiri: tanpa header panel dan tanpa gulir bawaan
+                key(active.id) {
+                    val d = LocalDensity.current
+                    CompositionLocalProvider(LocalDensity provides Density(d.density, d.fontScale * contentFontScale)) {
+                        Box(Modifier.fillMaxSize()) { content() }
+                    }
+                }
+                return@Surface
+            }
             Column(Modifier.fillMaxSize()) {
                 Row(Modifier.fillMaxWidth().padding(horizontal = 18.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
                     Surface(Modifier.size(40.dp), shape = RoundedCornerShape(10.dp), color = MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.58f)) {
