@@ -42,7 +42,15 @@ static void waitSemaphoresThread(void* param) {
     WaitSemaphoresRequest* req = param;
     VkResult result = vulkanWrapper.vkWaitSemaphores(req->device, &req->waitInfo, req->timeout);
 #ifdef VORTEK_LEGACY_ICD
-    LegacyReply_finish(req->replyFd, &result, sizeof(VkResult));
+    // ICD lama (vt_call_vkWaitSemaphores) read() TEPAT 8 byte dari pipe balasan lalu menerjemahkannya:
+    //   1 -> VK_SUCCESS, 2 -> VK_ERROR_DEVICE_LOST, selain itu -> VK_ERROR_UNKNOWN.
+    // Selain 8 byte (mis. 4 byte VkResult seperti sebelumnya) ICD SELALU mengembalikan VK_ERROR_DEVICE_LOST,
+    // sehingga aplikasi yang memakai semaphore timeline (Zed/blade/wgpu) menganggap GPU hilang, membongkar
+    // seluruh konteks Vulkan, lalu mengulanginya tanpa pernah menggambar (jendela tampak transparan).
+    // Protokol tidak punya nilai untuk VK_TIMEOUT: ia dilaporkan sebagai VK_ERROR_UNKNOWN.
+    uint64_t status = result == VK_SUCCESS ? 1 : (result == VK_ERROR_DEVICE_LOST ? 2 : 3);
+    if (result != VK_SUCCESS) vortekLog("vkWaitSemaphores: hasil=%d -> status ICD=%llu", (int)result, (unsigned long long)status);
+    LegacyReply_finish(req->replyFd, &status, sizeof(status));
 #else
     RingBuffer_write(req->responseRing, &result, sizeof(VkResult));
 #endif
