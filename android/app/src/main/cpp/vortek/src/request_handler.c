@@ -2679,7 +2679,10 @@ void vt_handle_vkGetSemaphoreCounterValue(VkContext* context) {
 
     uint64_t value = 0;
     VkResult result = vulkanWrapper.vkGetSemaphoreCounterValue(device, semaphore, &value);
-    vt_send(context->clientRing, result, &semaphore, sizeof(uint64_t));
+    // Dulu yang dikirim &semaphore (handle semaphore, angka pointer yang sangat besar), bukan &value. Aplikasi yang
+    // memakai timeline semaphore (Zed/blade) menganggap GPU sudah selesai semua dan menghancurkan buffer, framebuffer,
+    // descriptor set serta mereset command pool frame yang masih dikerjakan GPU -> teks hilang, UI berkedip.
+    vt_send(context->clientRing, result, &value, sizeof(uint64_t));
 }
 
 void vt_handle_vkWaitSemaphores(VkContext* context) {
