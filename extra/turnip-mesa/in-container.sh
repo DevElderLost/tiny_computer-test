@@ -12,19 +12,20 @@ apt-get install -y -qq --no-install-recommends \
   libdrm-dev libudev-dev libzstd-dev zlib1g-dev libexpat1-dev libelf-dev \
   libx11-dev libx11-xcb-dev libxcb1-dev libxcb-dri3-dev libxcb-present-dev libxcb-shm0-dev libxcb-sync-dev \
   libxcb-xfixes0-dev libxcb-randr0-dev libxcb-keysyms1-dev libxshmfence-dev libxrandr-dev libxxf86vm-dev \
-  libwayland-dev wayland-protocols libvulkan-dev libexpat1-dev libffi-dev
+  libwayland-dev wayland-protocols libvulkan-dev libexpat1-dev libffi-dev libxml2-dev
 
-# wayland-scanner trixie (1.23) terlalu tua untuk protokol wayland-protocols baru (atribut `frozen` ditolak DTD-nya:
-# "No declaration for attribute frozen" pada Mesa 26.3 + subproject wayland-protocols-1.49). Bangun HANYA scanner
-# yang lebih baru; library wayland tetap dari sistem supaya cocok dengan rootfs.
-WAYLAND_SCANNER_REF=${WAYLAND_SCANNER_REF:-1.24.0}
+# wayland-scanner bawaan trixie memvalidasi XML terhadap DTD lamanya, sehingga protokol baru (atribut `frozen`, mis.
+# color-management-v1 di wayland-protocols 1.49/1.50 yang diunduh Mesa 26/27) ditolak dengan --strict. Mesa juga
+# mewajibkan versi scanner SAMA PERSIS dengan libwayland-client sistem. Jadi: bangun scanner versi yang sama dengan
+# library sistem (hanya scanner, tanpa library) tetapi tanpa validasi DTD. Library tetap dari sistem -> cocok dengan rootfs.
+WAYLAND_SCANNER_REF=${WAYLAND_SCANNER_REF:-$(pkg-config --modversion wayland-client)}
 git clone -q --depth 1 --branch "$WAYLAND_SCANNER_REF" https://gitlab.freedesktop.org/wayland/wayland.git /wayland
 meson setup /wayland/build /wayland --prefix=/usr/local --libdir=lib \
   -Dlibraries=false -Dscanner=true -Ddocumentation=false -Dtests=false -Ddtd_validation=false
 ninja -C /wayland/build install
 export PATH=/usr/local/bin:$PATH
 export PKG_CONFIG_PATH=/usr/local/lib/pkgconfig:/usr/local/share/pkgconfig${PKG_CONFIG_PATH:+:$PKG_CONFIG_PATH}
-wayland-scanner --version
+echo "wayland-scanner $(wayland-scanner --version 2>&1) / wayland-client $(pkg-config --modversion wayland-client)"
 
 git clone -q --depth 1 --branch "$MESA_REF" https://gitlab.freedesktop.org/mesa/mesa.git /mesa
 cd /mesa
@@ -42,7 +43,16 @@ meson setup build \
   -Dglx=disabled -Degl=disabled -Dgbm=disabled -Dgles1=disabled -Dgles2=disabled -Dopengl=false \
   -Dllvm=disabled -Dvalgrind=disabled -Dlibunwind=disabled -Dlmsensors=disabled \
   -Dvulkan-layers= -Dvideo-codecs= -Dtools= -Dbuild-tests=false
-ninja -C build
+# -k 0: teruskan target lain walau ada yang gagal, supaya SEMUA error terlihat dalam satu run
+if ninja -C build -k 0 > /tmp/ninja.log 2>&1; then
+  tail -n 5 /tmp/ninja.log
+else
+  echo "=================== ninja GAGAL: daftar error ==================="
+  grep -E 'error:|FAILED:|undefined reference|fatal error' /tmp/ninja.log | sort -u | head -80
+  echo "=================== ekor log ==================="
+  tail -n 15 /tmp/ninja.log
+  exit 1
+fi
 
 so=build/src/freedreno/vulkan/libvulkan_freedreno.so
 [ -s "$so" ] || { echo "::error::$so tidak terbentuk" >&2; exit 1; }
