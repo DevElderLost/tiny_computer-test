@@ -36,6 +36,9 @@ object ExtraSetup {
     private const val TAG = "TinyExtras"
     private const val TIMEOUT_MS = 20 * 60 * 1000L
 
+    /** Perbaikan sekali jalan seharusnya selesai dalam hitungan menit; jangan menahan desktop 20 menit bila menggantung. */
+    private const val REPAIR_TIMEOUT_MS = 6 * 60 * 1000L
+
     // nama paket dan satu berkas penanda bila daftar dpkg tidak terbaca
     private val PACKAGES = listOf(
         "xwayland" to "usr/bin/Xwayland",
@@ -129,9 +132,12 @@ object ExtraSetup {
             Rootfs.statusText = "repairingSystem"
             val cmd = SystemRepair.command(ctx)
             if (cmd != null) {
-                val code = runInTerminal(ctx, cmd)
+                val code = runInTerminal(ctx, cmd, REPAIR_TIMEOUT_MS)
                 Log.i(TAG, "perbaikan sistem kode=$code, masih perlu=${SystemRepair.needed()}")
-                if (code == -2 || code == SystemRepair.EXIT_NEEDS_INTERNET) {
+                SystemRepair.writeLaunchLog(code)
+                // hanya "butuh internet tetapi unduhan gagal" yang menahan desktop; waktu habis / galat lain: lanjut
+                // (upaya terbaik, penanda tidak ditulis sehingga dicoba lagi pada peluncuran berikutnya)
+                if (code == SystemRepair.EXIT_NEEDS_INTERNET) {
                     return ctx.getString(if (internetActive(ctx)) R.string.tc_repair_failed else R.string.tc_repair_no_internet)
                 }
             }
@@ -149,7 +155,7 @@ object ExtraSetup {
     }
 
     /** Menjalankan [command] di terminal kontainer dan menunggu kode keluarnya; -2 bila shell mati / waktu habis. */
-    private fun runInTerminal(ctx: Context, command: String): Int {
+    private fun runInTerminal(ctx: Context, command: String, timeoutMs: Long = TIMEOUT_MS): Int {
         // `$DATA_DIR/tiny` dimount ke ~/.local/share/tiny di guest: berkas status dibaca dari sisi Android
         val status = File(TinyEnv.dataPath, "tiny/setup.status")
         status.parentFile?.mkdirs()
@@ -158,7 +164,7 @@ object ExtraSetup {
             "rm -f ~/.local/share/tiny/setup.status; " +
                 "($command; echo ${'$'}? > ~/.local/share/tiny/setup.status)",
         )
-        val deadline = SystemClock.elapsedRealtime() + TIMEOUT_MS
+        val deadline = SystemClock.elapsedRealtime() + timeoutMs
         // tunggu sampai berkas berisi (echo membuat berkas kosong sesaat sebelum menulis)
         while (!(status.isFile && status.length() > 0)) {
             // shell kontainer mati di tengah jalan: tidak akan ada berkas status, jangan menunggu 20 menit

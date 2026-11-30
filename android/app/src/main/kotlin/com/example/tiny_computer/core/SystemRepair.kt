@@ -8,8 +8,8 @@ import java.io.File
  * Perbaikan sistem SEKALI JALAN yang ikut tahap pertama kali desktop dijalankan ([ExtraSetup.run], bersama paket
  * Wayland dan mikrofon). Penyebabnya: rootfs hasil import (mis. dari proot-distro/Termux) atau proot Android punya dua
  * gangguan yang membuat `apt install` gagal di skrip postinst, salah satunya saat memasang Flatpak:
- *  - symlink hasil `proot --link2symlink` (`.l2s`) menunjuk path host lama dan menggantung, sehingga berkas seperti
- *    `/usr/bin/perl` hilang dan skrip Perl (adduser, addgroup, update-catalog) gagal "not found";
+ *  - `/usr/bin/perl` (hardlink hasil `proot --link2symlink`, `.l2s`) menunjuk path host lama dan menggantung, sehingga
+ *    skrip Perl (adduser, addgroup, update-catalog) gagal "not found";
  *  - `groupadd`/`useradd` berhenti dengan "Cannot open audit interface" karena soket audit netlink diblokir Android.
  * Skrip `assets/tiny/system-repair.sh` memulihkan keduanya dan menulis penanda [MARKER] di rootfs; selama penanda ada,
  * tahap ini tidak dijalankan lagi, jadi peluncuran berikutnya tidak butuh waktu maupun internet.
@@ -49,6 +49,18 @@ object SystemRepair {
     } catch (t: Throwable) {
         Log.e(TAG, "menyalin skrip perbaikan gagal", t)
         false
+    }
+
+    /**
+     * Menyalin catatan skrip (`~/.local/share/tiny/system-repair.log` di guest) ke log peluncuran
+     * (Pengaturan > Log, `Download/Wayland-logs`) supaya kelihatan sampai di mana perbaikan berjalan atau macet.
+     */
+    fun writeLaunchLog(exitCode: Int) {
+        runCatching {
+            val log = LaunchLog.begin("system-repair") ?: return
+            LaunchLog.write(log, "repair", "kode keluar=$exitCode (-2 = waktu habis / shell mati)")
+            File(TinyEnv.dataPath, "tiny/system-repair.log").takeIf { it.isFile }?.readLines()?.forEach { LaunchLog.write(log, "repair", it) }
+        }
     }
 
     /** Perintah untuk terminal kontainer; null bila skrip gagal disiapkan (perbaikan dilewati, desktop tetap jalan). */
