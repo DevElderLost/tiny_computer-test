@@ -250,6 +250,7 @@ XWindowSwapchain* XWindowSwapchain_create(VkDevice device, uint32_t graphicsQueu
         }
     }
 
+    swapchain->queueFamilyIndex = graphicsQueueIndex;
     vulkanWrapper.vkGetDeviceQueue(device, graphicsQueueIndex, 0, &swapchain->queue);
     return swapchain;
 
@@ -419,7 +420,64 @@ void XWindowSwapchain_presentImage(XWindowSwapchain* swapchain, VkContext* conte
     region.extent.height = swapchain->imageSize[1];
     region.extent.depth = 1;
 
+    // Salinan ini dulu dijalankan TANPA barrier dan tanpa transisi layout: image aplikasi diasumsikan sudah
+    // TRANSFER_SRC_OPTIMAL (padahal PRESENT_SRC_KHR) dan window image diasumsikan TRANSFER_DST_OPTIMAL (padahal
+    // UNDEFINED), serta tidak ada serah-terima ke compositor X++ yang membaca AHB yang sama lewat driver lain.
+    // Di Turnip itu cukup untuk membuat tulisan GPU tidak terlihat/tertinggal di cache -> blok rusak dan kedip.
+    const VkImageSubresourceRange colorRange = {VK_IMAGE_ASPECT_COLOR_BIT, 0, 1, 0, 1};
+
+    VkImageMemoryBarrier preBarriers[2] = {{0}};
+    preBarriers[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    preBarriers[0].srcAccessMask = VK_ACCESS_MEMORY_WRITE_BIT;
+    preBarriers[0].dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    preBarriers[0].oldLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    preBarriers[0].newLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    preBarriers[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    preBarriers[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    preBarriers[0].image = swapchainImage->image;
+    preBarriers[0].subresourceRange = colorRange;
+
+    // Window image: diambil dari "luar" (compositor), isi lama dibuang karena ditimpa penuh.
+    preBarriers[1].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    preBarriers[1].srcAccessMask = 0;
+    preBarriers[1].dstAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    preBarriers[1].oldLayout = VK_IMAGE_LAYOUT_UNDEFINED;
+    preBarriers[1].newLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    preBarriers[1].srcQueueFamilyIndex = VK_QUEUE_FAMILY_FOREIGN_EXT;
+    preBarriers[1].dstQueueFamilyIndex = swapchain->queueFamilyIndex;
+    preBarriers[1].image = swapchain->windowImage;
+    preBarriers[1].subresourceRange = colorRange;
+
+    vulkanWrapper.vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_ALL_COMMANDS_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT,
+                                       0, 0, NULL, 0, NULL, 2, preBarriers);
+
     vulkanWrapper.vkCmdCopyImage(commandBuffer, swapchainImage->image, VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL, swapchain->windowImage, VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL, 1, &region);
+
+    VkImageMemoryBarrier postBarriers[2] = {{0}};
+    // Kembalikan layout yang diasumsikan aplikasi untuk frame berikutnya (mis. vkcube bertransisi dari PRESENT_SRC_KHR).
+    postBarriers[0].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    postBarriers[0].srcAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    postBarriers[0].dstAccessMask = 0;
+    postBarriers[0].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_SRC_OPTIMAL;
+    postBarriers[0].newLayout = VK_IMAGE_LAYOUT_PRESENT_SRC_KHR;
+    postBarriers[0].srcQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    postBarriers[0].dstQueueFamilyIndex = VK_QUEUE_FAMILY_IGNORED;
+    postBarriers[0].image = swapchainImage->image;
+    postBarriers[0].subresourceRange = colorRange;
+
+    // Serahkan window image ke "luar": tulisan GPU di-flush supaya compositor X++ (driver lain) melihat frame utuh.
+    postBarriers[1].sType = VK_STRUCTURE_TYPE_IMAGE_MEMORY_BARRIER;
+    postBarriers[1].srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT;
+    postBarriers[1].dstAccessMask = 0;
+    postBarriers[1].oldLayout = VK_IMAGE_LAYOUT_TRANSFER_DST_OPTIMAL;
+    postBarriers[1].newLayout = VK_IMAGE_LAYOUT_GENERAL;
+    postBarriers[1].srcQueueFamilyIndex = swapchain->queueFamilyIndex;
+    postBarriers[1].dstQueueFamilyIndex = VK_QUEUE_FAMILY_FOREIGN_EXT;
+    postBarriers[1].image = swapchain->windowImage;
+    postBarriers[1].subresourceRange = colorRange;
+
+    vulkanWrapper.vkCmdPipelineBarrier(commandBuffer, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT,
+                                       0, 0, NULL, 0, NULL, 2, postBarriers);
     vulkanWrapper.vkEndCommandBuffer(commandBuffer);
 
     VkSubmitInfo submitInfo = {0};
@@ -450,8 +508,14 @@ void XWindowSwapchain_presentImage(XWindowSwapchain* swapchain, VkContext* conte
     // membaca AHB window yang sama begitu updateWindowContent dipanggil; tanpa menunggu salinan selesai ia bisa
     // membaca frame yang baru separuh tertulis atau frame lama -> glitch/kedip saat layar sering berubah.
     // Timeout 200 ms supaya present tidak pernah menggantung; setIdleImageThread menunggu fence yang sama lagi (aman).
-    if (submitResult == VK_SUCCESS)
-        vulkanWrapper.vkWaitForFences(swapchain->device, 1, &swapchainImage->fence, VK_TRUE, 200000000ull);
+    if (submitResult == VK_SUCCESS) {
+        const uint64_t waitStart = nanoTime();
+        VkResult waitResult = vulkanWrapper.vkWaitForFences(swapchain->device, 1, &swapchainImage->fence, VK_TRUE, 200000000ull);
+        // Lama menunggu = render aplikasi (semaphore) + salinan; dicatat untuk memperkirakan jendela balapan dengan compositor.
+        static int copyLogs = 0;
+        if (++copyLogs <= 10 || copyLogs % 300 == 0 || waitResult != VK_SUCCESS)
+            vortekLog("present: tunggu salinan %llu us hasil=%d", (unsigned long long)((nanoTime() - waitStart) / 1000), (int)waitResult);
+    }
 
     (*swapchain->jmethods->env)->CallVoidMethod(swapchain->jmethods->env, swapchain->jmethods->obj,
                                                 swapchain->jmethods->updateWindowContent, swapchain->windowId);

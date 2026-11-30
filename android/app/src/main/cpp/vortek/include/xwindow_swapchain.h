@@ -19,6 +19,7 @@ typedef struct XWindowSwapchain {
     short imageSize[2];
     short windowSize[2];
     VkQueue queue;
+    uint32_t queueFamilyIndex;
     JMethods* jmethods;
     VkImage windowImage;
     VkDeviceMemory windowMemory;
