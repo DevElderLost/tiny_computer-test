@@ -72,6 +72,35 @@ def custom_wsi_drm(tree):
     return True
 
 
+def custom_kgsl_display(tree):
+    """Turnip kgsl menolak instance yang mengaktifkan VK_KHR_display (`I can't KHR_display`), padahal Turnip tetap
+    MENGIKLANKAN ekstensi itu. vulkaninfo mengaktifkan semua ekstensi instance, jadi vkEnumeratePhysicalDevices gagal
+    (VK_ERROR_INITIALIZATION_FAILED) dan tidak ada GPU terdeteksi. Pengecekan itu dibuang: tanpa DRM master tidak ada
+    display (daftar kosong), sedangkan jalur render/present X11 dan Wayland tidak terpengaruh. Bila bentuk kodenya tidak
+    dikenali, hasilnya \"skip\" (tidak fatal; hanya vulkaninfo yang tetap gagal)."""
+    path = os.path.join(tree, "src/freedreno/vulkan/tu_knl_kgsl.cc")
+    if not os.path.isfile(path):
+        print("custom tu_knl_kgsl.cc: berkas tidak ada")
+        return "skip"
+    text = open(path, encoding="utf-8").read()
+    marker = "turnip-kgsl: KHR_display diizinkan"
+    if marker in text:
+        return True
+    rx = re.compile(
+        r'^([ \t]*)if[ \t]*\([^()]*enabled_extensions\.KHR_display[^()]*\)[ \t]*\{[^{}]*I can\'t KHR_display[^{}]*\}[ \t]*\n',
+        re.M)
+    if len(rx.findall(text)) != 1:
+        print("custom tu_knl_kgsl.cc: pengecekan KHR_display tidak ditemukan tepat 1 kali; konteks:")
+        lines = text.split("\n")
+        for i, l in enumerate(lines):
+            if "KHR_display" in l:
+                print("\n".join(f"   {j + 1}: {lines[j]}" for j in range(max(0, i - 3), min(len(lines), i + 5))))
+        return "skip"
+    new = rx.sub(lambda m: f"{m.group(1)}/* {marker}: vulkaninfo mengaktifkannya */\n", text, count=1)
+    open(path, "w", encoding="utf-8").write(new)
+    return True
+
+
 # berkas yang TIDAK memakai hunk di patch, melainkan penanganan sendiri (konteksnya terlalu bervariasi antar versi)
 CUSTOM = {"src/util/anon_file.c": custom_anon_file}
 
@@ -136,6 +165,15 @@ def main():
         else:
             print(f"GAGAL    {name}\n{out}")
             bad.append(name)
+    # penanganan yang tidak terikat berkas di turnip.patch (dijalankan sekali, selalu)
+    res = custom_kgsl_display(tree)
+    if res is True:
+        print("OK       src/freedreno/vulkan/tu_knl_kgsl.cc (kustom, KHR_display)")
+    elif res == "skip":
+        print("SKIP     src/freedreno/vulkan/tu_knl_kgsl.cc (kustom, tidak fatal)")
+    else:
+        print("GAGAL    src/freedreno/vulkan/tu_knl_kgsl.cc (kustom)")
+        bad.append("src/freedreno/vulkan/tu_knl_kgsl.cc")
     if bad:
         print("::error::turnip.patch tidak cocok dengan pohon Mesa ini: " + ", ".join(bad), file=sys.stderr)
         sys.exit(1)
