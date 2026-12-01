@@ -6,12 +6,14 @@ set -eu
 : "${MESA_REF:?}"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
+# TIDAK memasang libxcb-keysyms1-dev: dependensi itu opsional di Mesa, tetapi bila ada library hasil build menautkan
+# libxcb-keysyms.so.1 yang tidak ada di rootfs (mis. Ubuntu 26.04) -> dlopen gagal -> Zink: VK_ERROR_INCOMPATIBLE_DRIVER.
 apt-get install -y -qq --no-install-recommends \
   ca-certificates git patch python3 python3-mako python3-yaml python3-ply python3-packaging python3-pycparser python3-jinja2 \
   meson ninja-build pkgconf gcc g++ bison flex glslang-tools zstd \
   libdrm-dev libudev-dev libzstd-dev zlib1g-dev libexpat1-dev libelf-dev \
   libx11-dev libx11-xcb-dev libxcb1-dev libxcb-dri3-dev libxcb-present-dev libxcb-shm0-dev libxcb-sync-dev \
-  libxcb-xfixes0-dev libxcb-randr0-dev libxcb-keysyms1-dev libxshmfence-dev libxrandr-dev libxxf86vm-dev \
+  libxcb-xfixes0-dev libxcb-randr0-dev libxshmfence-dev libxrandr-dev libxxf86vm-dev \
   libwayland-dev wayland-protocols libvulkan-dev libexpat1-dev libffi-dev libxml2-dev
 
 # wayland-scanner bawaan trixie memvalidasi XML terhadap DTD lamanya, sehingga protokol baru (atribut `frozen`, mis.
@@ -57,6 +59,15 @@ fi
 so=build/src/freedreno/vulkan/libvulkan_freedreno.so
 [ -s "$so" ] || { echo "::error::$so tidak terbentuk" >&2; exit 1; }
 aarch64-linux-gnu-strip "$so" 2>/dev/null || strip "$so" 2>/dev/null || true
+
+# Library yang dibutuhkan hasil build. Harus ada di rootfs guest; yang tidak lazim sengaja digagalkan di sini daripada
+# baru ketahuan di perangkat sebagai VK_ERROR_INCOMPATIBLE_DRIVER.
+echo "NEEDED $so:"
+readelf -d "$so" | grep NEEDED | sed 's/^.*\[\(.*\)\]/   \1/'
+if readelf -d "$so" | grep NEEDED | grep -q -E 'keysyms'; then
+  echo "::error::$so menautkan libxcb-keysyms (tidak ada di rootfs); hapus paket dev-nya dari kontainer build" >&2
+  exit 1
+fi
 
 stage=/tmp/stage; rm -rf "$stage"; mkdir -p "$stage"
 cp "$so" "$stage/libvulkan_freedreno.so"
