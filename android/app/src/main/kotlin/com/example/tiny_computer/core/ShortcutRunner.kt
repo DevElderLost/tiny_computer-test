@@ -18,6 +18,11 @@ object ShortcutRunner {
     private const val GUEST_DIR = "/home/tiny/.local/share/tiny/shortcuts"
     private const val SESSION_SCRIPT = "app-session.sh"
 
+    /** Driver audio SDL/Wine: true = paksa ALSA, false = lepas paksaan (SDL memilih sendiri). Hanya bermakna pada jalur ALSA langsung. */
+    private fun alsaDriverEnv(force: Boolean): String =
+        if (force) "export SDL_AUDIODRIVER=alsa SDL_AUDIO_DRIVER=alsa AUDIODRIVER=alsa\n"
+        else "unset SDL_AUDIODRIVER SDL_AUDIO_DRIVER AUDIODRIVER\n"
+
     /**
      * Sound mode khusus aplikasi: PulseAudio atau ALSA langsung ke suara Android (plugin tinyaudio -> AAudio), apa pun mode
      * global Direct audio. ALSA di guest mengikuti /etc/asound.conf dan ~/.asoundrc yang dibaca lewat alsa.conf sistem; skrip
@@ -25,16 +30,19 @@ object ShortcutRunner {
      * Hanya proses aplikasi ini yang terpengaruh (asound.conf global dan aplikasi lain tidak disentuh). Bila alsa.conf sistem tidak
      * bisa dialihkan, hanya variabel lingkungan (SDL dan Pulse) yang dipasang.
      */
-    private fun soundEnv(mode: String): String {
+    private fun soundEnv(mode: String, preferAlsa: String): String {
+        val pref = ShortcutPrefs.triState(preferAlsa)
         val direct = when (mode) {
             ShortcutPrefs.SOUND_ALSA -> true
             ShortcutPrefs.SOUND_PULSE -> false
-            else -> return ""
+            // ikut Settings: hanya pilihan "Paksa ALSA" khusus aplikasi yang perlu menimpa env global, dan hanya saat Direct audio menyala
+            else -> return if (pref != null && Launcher.directAudioActive()) alsaDriverEnv(pref) else ""
         }
         if (direct && !Launcher.directAudioAvailable()) return ""
         val name = if (direct) "direct" else "pulse"
         val conf = if (direct) Launcher.asoundConf() else "pcm.!default {\n    type pulse\n}\nctl.!default {\n    type pulse\n}\n"
-        val env = if (direct) "export SDL_AUDIODRIVER=alsa SDL_AUDIO_DRIVER=alsa AUDIODRIVER=alsa\n"
+        // mode ALSA tanpa pilihan khusus tetap memaksa driver ALSA seperti sebelumnya
+        val env = if (direct) alsaDriverEnv(pref ?: true)
         else "export PULSE_SERVER=tcp:127.0.0.1:${Cfg.defaultAudioPort} SDL_AUDIODRIVER=pulseaudio SDL_AUDIO_DRIVER=pulseaudio AUDIODRIVER=pulseaudio\n"
         return """
 tiny_snd=/tmp/.tiny-alsa
@@ -575,7 +583,7 @@ fi
         }
         // variabel Turnip tambahan khusus aplikasi ini, setelah yang utama supaya menimpanya
         if (turnipOn && s.turnipOpt.isNotBlank()) for ((k, v) in pairs(s.turnipOpt)) sb.append("export $k=${q(v)}\n")
-        sb.append(soundEnv(s.sound))
+        sb.append(soundEnv(s.sound, s.preferAlsa))
         // Batas memori Vulkan khusus aplikasi ini (lapisan VK_LAYER_TINY_memlimit): menimpa Pengaturan > Batas memori. Tanpa pilihan
         // khusus (-1) env dari pengaturan utama dibiarkan; 0 = tanpa batas (lapisan meneruskan semuanya bila batas 0).
         if (s.vulkanMem >= 0) {

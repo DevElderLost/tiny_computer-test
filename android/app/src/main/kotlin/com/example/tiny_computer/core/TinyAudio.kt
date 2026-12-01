@@ -18,6 +18,7 @@ object TinyAudio {
         .onFailure { Log.w(TAG, "libtinyaudio.so tidak termuat: ${it.message}") }.isSuccess
 
     @Volatile private var path: String? = null
+    @Volatile private var curBuffer = -1
 
     private external fun nativeStart(path: String, prefillMs: Int, bufferMs: Int, bridgePort: Int): Boolean
     private external fun nativeStop()
@@ -30,19 +31,22 @@ object TinyAudio {
 
     /** Menyalakan server untuk kontainer saat ini; bila sudah jalan di kontainer lain, dipindahkan. */
     @Synchronized
-    fun start(): Boolean {
+    fun start(bufferMs: Int = Cfg.directAudioBufferMs): Boolean {
         if (!available) return false
         val want = hostSocket()
+        val buffer = bufferMs.coerceIn(10, 200)
         if (running) {
-            if (path == want) return true
+            // buffer yang sama di kontainer yang sama: server dibiarkan jalan. Buffer berbeda (misal Shortcut dengan buffer sendiri,
+            // atau kembali ke buffer Settings): server dimulai ulang; klien yang sedang tersambung harus menyambung lagi.
+            if (path == want && curBuffer == buffer) return true
             nativeStop()
         }
         File(want).parentFile?.mkdirs()
-        val buffer = Cfg.directAudioBufferMs
         // jembatan PulseAudio: module-simple-protocol-tcp di port pulse + 1 (lihat Launcher.pulseConf)
         val ok = nativeStart(want, minOf(30, buffer), buffer, Cfg.defaultAudioPort + 1)
         path = if (ok) want else null
-        Log.i(TAG, "start($want) -> $ok")
+        curBuffer = if (ok) buffer else -1
+        Log.i(TAG, "start($want, buffer ${buffer}ms) -> $ok")
         return ok
     }
 
@@ -50,6 +54,7 @@ object TinyAudio {
     fun stop() {
         if (available && nativeRunning()) nativeStop()
         path = null
+        curBuffer = -1
     }
 
     /** [klien, underrun server, xrun AAudio, buffer (frame), stream terbuka 0/1] */

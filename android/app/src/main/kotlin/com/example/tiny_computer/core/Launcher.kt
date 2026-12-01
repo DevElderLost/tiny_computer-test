@@ -1394,11 +1394,15 @@ fi
         val deskMode = shortcutDesktop(appId)
         val wayland = shortcutWayland(appId)
         // Sound mode khusus Shortcut: server yang dibutuhkan harus hidup (jalurnya dipasang skrip aplikasi lewat ALSA_CONFIG_PATH)
+        // Buffer awal Direct audio khusus Shortcut (atau buffer Settings bila tak ada pilihan khusus). Server yang sudah jalan dengan buffer
+        // lain dimulai ulang; buffer Settings dipulihkan otomatis saat Shortcut tanpa pilihan khusus (atau desktop) berikutnya dimulai.
+        val audioBuf = ShortcutPrefs.audioBufferMs(appId)
         when (ShortcutPrefs.get(appId).sound) {
             ShortcutPrefs.SOUND_ALSA ->
                 if (!directAudioAvailable()) LaunchLog.write(appSessionLog, "audio", "ALSA langsung tidak tersedia di build ini; mode suara aplikasi diabaikan")
-                else if (!TinyAudio.running && !TinyAudio.start()) LaunchLog.write(appSessionLog, "audio", "server audio native gagal start; ALSA langsung tidak bersuara")
+                else if (!TinyAudio.start(audioBuf)) LaunchLog.write(appSessionLog, "audio", "server audio native gagal start; ALSA langsung tidak bersuara")
             ShortcutPrefs.SOUND_PULSE -> ensurePulseForMic()
+            else -> if (directAudioActive() && !TinyAudio.start(audioBuf)) LaunchLog.write(appSessionLog, "audio", "server audio native gagal start; suara tidak keluar")
         }
         val script = ShortcutRunner.prepare(ctx, appId, xpp, deskMode, wayland) ?: run {
             mainHandler.post {
