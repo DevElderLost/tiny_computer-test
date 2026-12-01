@@ -62,15 +62,19 @@ object FreedrenoGl {
         if (Cfg.freedrenoGl == id) Cfg.freedrenoGl = ""
     }
 
-    /** True bila pengguna memilih Freedreno OpenGL sebagai driver OpenGL ([Cfg.glDriver]). */
-    fun selected(): Boolean = Cfg.glDriver == DRIVER_FREEDRENO
+    /**
+     * True bila pengguna memilih Freedreno OpenGL sebagai driver OpenGL ([Cfg.glDriver]). Tidak berlaku saat Gladio
+     * aktif: Gladio membawa libGL sendiri, jadi keduanya tidak boleh dipasang bersamaan.
+     */
+    fun selected(appId: String? = null, xpp: Boolean = Cfg.desktopXpp): Boolean =
+        ShortcutPrefs.glDriver(appId) == DRIVER_FREEDRENO && !ShortcutPrefs.gladioOn(appId, xpp)
 
     /**
      * Folder paket Freedreno yang dipakai: [Cfg.freedrenoGl] bila terpasang, kalau kosong/hilang paket pertama yang
      * terpasang (padanan "Bundled" di Winlator). Null bila belum ada paket sama sekali.
      */
-    fun activeDir(ctx: Context): File? {
-        val id = Cfg.freedrenoGl.takeIf { isInstalled(ctx, it) } ?: installed(ctx).firstOrNull() ?: return null
+    fun activeDir(ctx: Context, appId: String? = null): File? {
+        val id = ShortcutPrefs.freedrenoVersion(appId).takeIf { isInstalled(ctx, it) } ?: installed(ctx).firstOrNull() ?: return null
         return File(root(ctx), id)
     }
 
@@ -84,18 +88,19 @@ object FreedrenoGl {
      *    FD_MESA_DEBUG=hiprio,sysmem, vblank_mode=0: sama dengan Winlator. Variabel ZINK_* dibuang ([stripZink]).
      *  - XLIB_NO_SHM=true: lihat catatan di atas (tanpa SysV SHM, langsung XPutImage).
      */
-    fun envOpt(ctx: Context): String {
-        val dir = activeDir(ctx) ?: return ""
+    fun envOpt(ctx: Context, appId: String? = null, xpp: Boolean = Cfg.desktopXpp): String {
+        val dir = activeDir(ctx, appId) ?: return ""
         ensureGlvndShims(dir)
         return " LD_LIBRARY_PATH=${dir.absolutePath} GALLIUM_DRIVER=freedreno MESA_LOADER_DRIVER_OVERRIDE=kgsl" +
             " MESA_GL_VERSION_OVERRIDE=3.3 FD_MESA_DEBUG=hiprio,sysmem vblank_mode=0 XLIB_NO_SHM=true" +
             // DRI3 memfd (lihat XppHost/native_extensions.cpp): hanya dipakai bila libGL membawa jalur memfd (glibc-dri3-memfd.patch);
             // libGL lama mengabaikan variabel ini. Hanya bila X++ benar-benar mengiklankan DRI3 (Freedreno OpenGL aktif).
-            (if (Cfg.desktopXpp) " XLIB_DRI3_MEMFD=true" else "")
+            (if (xpp) " XLIB_DRI3_MEMFD=true" else "")
     }
 
     /** True bila Freedreno OpenGL dipilih DAN sudah ada paket terpasang (jadi env [envOpt] benar-benar dipakai). */
-    fun active(): Boolean = selected() && runCatching { activeDir(TinyEnv.app) != null }.getOrDefault(false)
+    fun active(appId: String? = null, xpp: Boolean = Cfg.desktopXpp): Boolean =
+        selected(appId, xpp) && runCatching { activeDir(TinyEnv.app, appId) != null }.getOrDefault(false)
 
     /**
      * Nama library GL milik glvnd Debian yang dimuat Qt6/GTK/aplikasi modern, BUKAN `libGL.so.1`: Qt6 menaut `libOpenGL.so.0`

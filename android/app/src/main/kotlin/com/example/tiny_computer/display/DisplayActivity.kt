@@ -481,7 +481,7 @@ class DisplayActivity : ComponentActivity(), SurfaceHolder.Callback {
         }.onFailure { Log.e(TAG, "keymap.xkb", it) }
 
         val turnip = TurnipLoader(this)
-        val id = if (CompositorHost.isStarted) null else turnip.install(Cfg.androidDriver)
+        val id = if (CompositorHost.isStarted) null else turnip.install(ShortcutPrefs.androidDriver(currentApp))
         val refresh = (getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.refreshRate
 
         ScreenFx.applyDisplayMode()
@@ -499,7 +499,8 @@ class DisplayActivity : ComponentActivity(), SurfaceHolder.Callback {
                 probe.maxLuminance, probe.maxAverageLuminance, probe.minLuminance,
                 probe.ratioAvailable, probe.ratio, Build.VERSION.SDK_INT,
             )
-            val hdrOn = Cfg.hdrOutput && probe.reason == null
+            val hdrWanted = ShortcutPrefs.hdrOutput(currentApp)
+            val hdrOn = hdrWanted && probe.reason == null
             if (hdrOn) {
                 runCatching { android.system.Os.setenv("DROIDDECK_WAYLAND_HDR", "1", true) }
                 WaylandCompositor.nativeSetZeroCopy(true)
@@ -508,10 +509,10 @@ class DisplayActivity : ComponentActivity(), SurfaceHolder.Callback {
             }
             WaylandCompositor.nativeSetHdrRequest(
                 if (hdrOn) WaylandCompositor.HDR_MODE_ON else WaylandCompositor.HDR_MODE_OFF,
-                "tiny settings" + (if (Cfg.hdrOutput && !hdrOn) " (refused: ${probe.reason})" else ""),
+                "tiny settings" + (if (hdrWanted && !hdrOn) " (refused: ${probe.reason})" else ""),
                 hdrOn, hdrOn,
             )
-            Log.i(TAG, "hdr: " + (if (hdrOn) "on" else if (Cfg.hdrOutput) "wanted but ${probe.reason}" else "off") +
+            Log.i(TAG, "hdr: " + (if (hdrOn) "on" else if (hdrWanted) "wanted but ${probe.reason}" else "off") +
                 " - display ${probe.formats.ifEmpty { "SDR" }}")
         }
         // log sesi compositor (Download/Wayland-logs/wayland-*.log) ikut saklar Pengaturan > Log; dibaca compositor

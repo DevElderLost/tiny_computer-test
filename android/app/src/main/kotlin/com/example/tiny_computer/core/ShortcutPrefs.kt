@@ -26,6 +26,13 @@ object ShortcutPrefs {
     const val CONTROLLER_WINLATOR = "winlator"
     const val CONTROLLER_NONE = "none"
     const val SOUND_ALSA = "alsa"
+    /** Nilai "otomatis" untuk pilihan driver (berbeda dari kosong = ikut Settings). */
+    const val AUTO = "auto"
+    const val VK_TURNIP = "turnip"
+    const val VK_VORTEK = "vortek"
+    const val GL_ZINK = "zink"
+    const val GL_FREEDRENO = "freedreno"
+    const val GL_GLADIO = "gladio"
 
     data class Settings(
         /** Nama tampilan; kosong = nama dari berkas .desktop. */
@@ -88,6 +95,22 @@ object ShortcutPrefs {
         val preferAlsa: String = DEFAULT,
         /** Buffer awal Direct audio khusus aplikasi ini (ms, 10-200); -1 = ikut Settings. */
         val audioBuffer: Int = -1,
+        /** HDR10 output compositor: default | on | off. Dibaca saat compositor dinyalakan. */
+        val hdr: String = DEFAULT,
+        /** Driver Android (adrenotools) compositor: kosong = ikut Settings | [AUTO] | id. Dibaca saat compositor dinyalakan. */
+        val androidDriver: String = "",
+        /** Vulkan renderer guest: default | [VK_TURNIP] | [VK_VORTEK] (Vortek hanya bermakna di X++). */
+        val vulkanRenderer: String = DEFAULT,
+        /** Driver Vulkan Linux di kontainer: kosong = ikut Settings | [AUTO] | id. Diabaikan bila Vortek dipakai. */
+        val linuxDriver: String = "",
+        /** Renderer OpenGL guest: default | [GL_ZINK] | [GL_FREEDRENO] | [GL_GLADIO] (Gladio hanya bermakna di X++). */
+        val glRenderer: String = DEFAULT,
+        /** Zink custom (DRI3) saat renderer OpenGL = Zink: default | on | off. */
+        val zinkCustom: String = DEFAULT,
+        /** Versi paket Zink custom: kosong = ikut Settings | id. */
+        val zinkVersion: String = "",
+        /** Versi paket Freedreno OpenGL: kosong = ikut Settings | id. */
+        val freedrenoVersion: String = "",
         val hidden: Boolean = false,
     )
 
@@ -119,6 +142,10 @@ object ShortcutPrefs {
                 upscaler = o.optInt("upscaler", -1), hidpiOpt = o.optString("hidpiOpt"), turnipOpt = o.optString("turnipOpt"),
                 dri3 = o.optString("dri3", DEFAULT),
                 preferAlsa = o.optString("preferAlsa", DEFAULT), audioBuffer = o.optInt("audioBuffer", -1),
+                hdr = o.optString("hdr", DEFAULT), androidDriver = o.optString("androidDriver"),
+                vulkanRenderer = o.optString("vulkanRenderer", DEFAULT), linuxDriver = o.optString("linuxDriver"),
+                glRenderer = o.optString("glRenderer", DEFAULT), zinkCustom = o.optString("zinkCustom", DEFAULT),
+                zinkVersion = o.optString("zinkVersion"), freedrenoVersion = o.optString("freedrenoVersion"),
                 hidden = o.optBoolean("hidden", false),
             )
         }.getOrDefault(Settings())
@@ -138,6 +165,9 @@ object ShortcutPrefs {
                 .put("controller", s.controller).put("profile", s.profile)
                 .put("upscaler", s.upscaler).put("hidpiOpt", s.hidpiOpt).put("turnipOpt", s.turnipOpt).put("dri3", s.dri3)
                 .put("preferAlsa", s.preferAlsa).put("audioBuffer", s.audioBuffer)
+                .put("hdr", s.hdr).put("androidDriver", s.androidDriver).put("vulkanRenderer", s.vulkanRenderer)
+                .put("linuxDriver", s.linuxDriver).put("glRenderer", s.glRenderer).put("zinkCustom", s.zinkCustom)
+                .put("zinkVersion", s.zinkVersion).put("freedrenoVersion", s.freedrenoVersion)
                 .put("hidden", s.hidden)
             sp.edit().putString("app.$id", o.toString()).apply()
         }
@@ -195,6 +225,44 @@ object ShortcutPrefs {
 
     /** DRI3 untuk aplikasi ini: pilihan khusus Shortcut atau [Cfg.dri3]. */
     fun dri3(id: String?): Boolean = id?.let { triState(get(it).dri3) } ?: Cfg.dri3
+
+    // ---- Driver per aplikasi: pilihan khusus Shortcut atau pengaturan utama ([Cfg]); [id] null = pengaturan utama.
+
+    /** Kosong di Settings = otomatis; di Shortcut kosong = ikut Settings dan [AUTO] = otomatis. */
+    private fun pickId(sel: String?, global: String): String = when (sel) { null, "" -> global; AUTO -> ""; else -> sel }
+
+    fun hdrOutput(id: String?): Boolean = id?.let { triState(get(it).hdr) } ?: Cfg.hdrOutput
+    fun androidDriver(id: String?): String = pickId(id?.let { get(it).androidDriver }, Cfg.androidDriver)
+    fun linuxDriver(id: String?): String = pickId(id?.let { get(it).linuxDriver }, Cfg.linuxDriver)
+    fun zinkVersion(id: String?): String = pickId(id?.let { get(it).zinkVersion }, Cfg.zinkDri3Id)
+    fun freedrenoVersion(id: String?): String = pickId(id?.let { get(it).freedrenoVersion }, Cfg.freedrenoGl)
+    fun zinkCustom(id: String?): Boolean = id?.let { triState(get(it).zinkCustom) } ?: Cfg.zinkDri3
+
+    /** Vortek berlaku untuk aplikasi ini: hanya di X++ ([xpp]); pilihan Shortcut atau [Cfg.vortek]. */
+    fun vortekOn(id: String?, xpp: Boolean): Boolean = xpp && when (id?.let { get(it).vulkanRenderer }) {
+        VK_VORTEK -> true
+        VK_TURNIP -> false
+        else -> Cfg.vortek
+    }
+
+    /** Gladio berlaku untuk aplikasi ini: hanya di X++ ([xpp]); Zink/Freedreno pilihan Shortcut mematikannya. */
+    fun gladioOn(id: String?, xpp: Boolean): Boolean = xpp && when (id?.let { get(it).glRenderer }) {
+        GL_GLADIO -> true
+        GL_ZINK, GL_FREEDRENO -> false
+        else -> Cfg.gladio
+    }
+
+    /** Driver OpenGL non-Gladio untuk aplikasi ini ([GL_ZINK] / [GL_FREEDRENO]). */
+    fun glDriver(id: String?): String = when (id?.let { get(it).glRenderer }) {
+        GL_ZINK -> GL_ZINK
+        GL_FREEDRENO -> GL_FREEDRENO
+        else -> Cfg.glDriver
+    }
+
+    /** True bila aplikasi punya pilihan driver sendiri yang harus diekspor ulang di skripnya (bukan hanya mewarisi env sesi). */
+    fun hasDriverOverride(s: Settings): Boolean =
+        s.vulkanRenderer != DEFAULT || s.linuxDriver.isNotEmpty() || s.glRenderer != DEFAULT ||
+            s.zinkCustom != DEFAULT || s.zinkVersion.isNotEmpty() || s.freedrenoVersion.isNotEmpty()
 
     /** Buffer awal Direct audio untuk aplikasi ini: pilihan khusus Shortcut (10..200) atau [Cfg.directAudioBufferMs]. */
     fun audioBufferMs(id: String?): Int = id?.let { get(it).audioBuffer }?.takeIf { it in 10..200 } ?: Cfg.directAudioBufferMs

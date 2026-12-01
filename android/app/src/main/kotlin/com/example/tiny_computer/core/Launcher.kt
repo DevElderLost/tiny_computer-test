@@ -668,7 +668,8 @@ TMPDIR=${'$'}DATA_DIR/pulseaudio_tmp HOME=${'$'}DATA_DIR/pulseaudio_tmp XDG_CONF
      * ada. Dulu path ke `freedreno_icd.aarch64.json` yang tidak ada tetap dikirim, sehingga vulkaninfo
      * gagal "Failed to open JSON file" -> "Found no drivers".
      */
-    fun turnipOpt(ctx: Context): String = (openGlDriverOpt(ctx, turnipOptVulkan(ctx)) + gladioOpt(ctx)).trim()
+    fun turnipOpt(ctx: Context, appId: String? = null, xpp: Boolean = Cfg.desktopXpp): String =
+        (openGlDriverOpt(ctx, turnipOptVulkan(ctx, appId, xpp), appId, xpp) + gladioOpt(ctx, appId, xpp)).trim()
 
     /**
      * Pilihan driver OpenGL (Pengaturan > Driver > OpenGL driver), seperti Winlator-Ludashi: Zink (bawaan; [vulkanOpt]
@@ -676,11 +677,11 @@ TMPDIR=${'$'}DATA_DIR/pulseaudio_tmp HOME=${'$'}DATA_DIR/pulseaudio_tmp XDG_CONF
      * ZINK_* dibuang lalu env Freedreno ([FreedrenoGl.envOpt]) ditambahkan; ICD Vulkan tetap ada untuk aplikasi Vulkan.
      * Bila Freedreno dipilih tetapi belum ada paket terpasang, jatuh balik ke Zink. Gladio tidak dipengaruhi.
      */
-    private fun openGlDriverOpt(ctx: Context, vulkanOpt: String): String {
+    private fun openGlDriverOpt(ctx: Context, vulkanOpt: String, appId: String?, xpp: Boolean): String {
         // Zink: Zink custom (extra/zink-dri3) bila terpasang dan menyala; kalau tidak, ZinkDri3.envOpt kosong dan guest
         // memakai Zink bawaan rootfs (fallback). Freedreno OpenGL dan Gladio tidak memakainya.
-        if (!FreedrenoGl.selected()) return (vulkanOpt + ZinkDri3.envOpt(ctx).also { if (it.isNotEmpty()) Log.i("Launcher", "Zink custom aktif:$it") }).trim()
-        val fd = FreedrenoGl.envOpt(ctx)
+        if (!FreedrenoGl.selected(appId, xpp)) return (vulkanOpt + ZinkDri3.envOpt(ctx, appId, xpp).also { if (it.isNotEmpty()) Log.i("Launcher", "Zink custom aktif:$it") }).trim()
+        val fd = FreedrenoGl.envOpt(ctx, appId, xpp)
         if (fd.isEmpty()) {
             Log.w("Launcher", "Freedreno OpenGL dipilih tetapi belum ada paket; pakai Zink. Impor di Pengaturan > Driver")
             return vulkanOpt
@@ -690,22 +691,22 @@ TMPDIR=${'$'}DATA_DIR/pulseaudio_tmp HOME=${'$'}DATA_DIR/pulseaudio_tmp XDG_CONF
     }
 
     /** Gladio: libGL guest dari /usr/lib/gladio didahulukan lewat LD_LIBRARY_PATH; renderer GL berjalan di proses aplikasi. */
-    private fun gladioOpt(ctx: Context): String {
-        if (!Cfg.gladio || !com.example.tiny_computer.gladio.GladioRenderer.ensureStarted(ctx)) return ""
+    private fun gladioOpt(ctx: Context, appId: String?, xpp: Boolean): String {
+        if (!ShortcutPrefs.gladioOn(appId, xpp) || !com.example.tiny_computer.gladio.GladioRenderer.ensureStarted(ctx)) return ""
         Log.i("Launcher", "Gladio aktif: LD_LIBRARY_PATH=${com.example.tiny_computer.gladio.GladioRenderer.GUEST_LIB_DIR}")
         return " LD_LIBRARY_PATH=${com.example.tiny_computer.gladio.GladioRenderer.GUEST_LIB_DIR}"
     }
 
-    private fun turnipOptVulkan(ctx: Context): String {
+    private fun turnipOptVulkan(ctx: Context, appId: String?, xpp: Boolean): String {
         val re = Regex("""\s*VK_(?:ICD_FILENAMES|DRIVER_FILES)=\S+""")
         val base = Cfg.defaultTurnipOpt
         // Vortek: ICD guest = libvulkan_vortek.so; render dijalankan renderer native di proses aplikasi (driver host via adrenotools).
-        if (Cfg.vortek && com.example.tiny_computer.vortek.VortekRenderer.ensureStarted(ctx)) {
+        if (ShortcutPrefs.vortekOn(appId, xpp) && com.example.tiny_computer.vortek.VortekRenderer.ensureStarted(ctx)) {
             val icd = com.example.tiny_computer.vortek.VortekRenderer.GUEST_ICD
             Log.i("Launcher", "Vortek aktif: ICD $icd")
             return re.replace(base, "").trim() + " VK_ICD_FILENAMES=$icd VK_DRIVER_FILES=$icd"
         }
-        val imported = VulkanDrivers.activeIcd(ctx)
+        val imported = VulkanDrivers.activeIcd(ctx, appId)
         if (imported != null) {
             Log.i("Launcher", "driver Vulkan Linux hasil impor: $imported")
             return re.replace(base, "").trim() + " VK_ICD_FILENAMES=$imported VK_DRIVER_FILES=$imported"
@@ -812,7 +813,9 @@ pactl list short modules | grep 'module-loopback.*AndroidMic' | cut -f1 | xargs 
         extraOpt.append("GDK_BACKEND=x11 QT_QPA_PLATFORM=xcb SDL_VIDEODRIVER=x11 ")
 
         if (Cfg.isHidpiEnabled) extraOpt.append(Cfg.defaultHidpiOpt).append(' ')
-        if (Cfg.virgl) {
+        // VirGL dan Turnip+Zink sama-sama menyediakan OpenGL: tidak boleh jalan bersamaan (Turnip didahulukan,
+        // sama dengan pilihan mode akselerasi di Pengaturan > Graphics).
+        if (Cfg.virgl && !Cfg.turnip) {
             ensureService(
                 "virgl-$idx",
                 """

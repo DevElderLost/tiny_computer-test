@@ -120,7 +120,7 @@ object FlatpakWayland {
      * Menulis ulang [cmd] bila itu `flatpak run ...`; null bila bukan flatpak atau [mode] OFF.
      * [turnipOn] = Turnip aktif untuk aplikasi ini (lihat ShortcutRunner). [xpp] = aplikasi berjalan di atas X++ native X server.
      */
-    fun rewrite(ctx: Context, cmd: String, requested: Mode, turnipOn: Boolean, xpp: Boolean = false): Result? {
+    fun rewrite(ctx: Context, cmd: String, requested: Mode, turnipOn: Boolean, xpp: Boolean = false, appId: String? = null): Result? {
         if (requested == Mode.OFF) return null
         val mode = resolve(requested, turnipOn, xpp)
         val m = RUN.matchEntire(cmd.trim()) ?: return null
@@ -159,7 +159,7 @@ object FlatpakWayland {
         opts += "--filesystem=home"
         var gpu = "llvmpipe (Turnip tidak aktif untuk aplikasi ini)"
         if (turnipOn) {
-            for ((k, v) in pairs(Launcher.turnipOpt(ctx))) opts += "--env=$k=$v"
+            for ((k, v) in pairs(Launcher.turnipOpt(ctx, appId, xpp))) opts += "--env=$k=$v"
             // Xwayland tanpa DRI3 (hanya jalur X11): presentasi Vulkan lewat WSI software
             if (mode == Mode.X11) {
                 opts += "--env=LIBGL_KOPPER_DRI2=true"

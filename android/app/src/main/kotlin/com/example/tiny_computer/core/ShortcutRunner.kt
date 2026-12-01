@@ -558,9 +558,12 @@ fi
         if (wayland && !xpp) {
             sb.append("if [ -S /tmp/wayland-0 ]; then export XDG_RUNTIME_DIR=/tmp WAYLAND_DISPLAY=wayland-0; fi\n")
         }
+        // Pilihan driver khusus aplikasi ini (Vulkan renderer, driver Vulkan Linux, renderer OpenGL, versi Zink/Freedreno) pada
+        // GPU "default" yang Turnip: env sesi tidak cocok lagi, jadi diekspor ulang di skrip aplikasi seperti pada GPU Turnip.
+        val driverOverride = s.gpu == ShortcutPrefs.DEFAULT && turnipOn && ShortcutPrefs.hasDriverOverride(s)
         // grafis khusus aplikasi ini
-        when (s.gpu) {
-            ShortcutPrefs.GPU_SOFTWARE -> {
+        when {
+            s.gpu == ShortcutPrefs.GPU_SOFTWARE -> {
                 sb.append("unset MESA_LOADER_DRIVER_OVERRIDE VK_ICD_FILENAMES VK_DRIVER_FILES MESA_VK_WSI_DEBUG LIBGL_KOPPER_DRI2 GALLIUM_DRIVER\n")
                 sb.append("export LIBGL_ALWAYS_SOFTWARE=1\n")
                 // libGL Freedreno OpenGL hanya berisi freedreno (tanpa driver software): jangan diwarisi dari env sesi
@@ -570,12 +573,19 @@ fi
                 if (ZinkDri3.inUse(ctx))
                     sb.append("case \"\$LD_LIBRARY_PATH\" in */${ZinkDri3.DIR_NAME}/*) unset LD_LIBRARY_PATH;; esac\n")
             }
-            ShortcutPrefs.GPU_TURNIP -> {
-                for ((k, v) in pairs(Launcher.turnipOpt(ctx))) sb.append("export $k=${q(v)}\n")
+            s.gpu == ShortcutPrefs.GPU_TURNIP || driverOverride -> {
+                if (driverOverride) {
+                    // buang yang diwarisi dari env sesi (ICD Vortek/Turnip, libGL Zink custom / Freedreno / Gladio); dipasang lagi di bawah
+                    sb.append("unset VK_ICD_FILENAMES VK_DRIVER_FILES\n")
+                    sb.append("case \"\$LD_LIBRARY_PATH\" in */${FreedrenoGl.DIR_NAME}/*|*/${ZinkDri3.DIR_NAME}/*|*/gladio*) unset LD_LIBRARY_PATH;; esac\n")
+                    if (FreedrenoGl.active() && !FreedrenoGl.selected(app.id, xpp))
+                        sb.append("unset GALLIUM_DRIVER MESA_GL_VERSION_OVERRIDE FD_MESA_DEBUG XLIB_NO_SHM XLIB_DRI3_MEMFD vblank_mode\n")
+                }
+                for ((k, v) in pairs(Launcher.turnipOpt(ctx, app.id, xpp))) sb.append("export $k=${q(v)}\n")
                 // lihat alasan di Launcher.guestSpec: Xwayland tanpa DRI3
                 // LIBGL_KOPPER_DRI2: EGL di atas X11 butuh ini agar tidak jatuh ke llvmpipe saat DRI3Open ditolak. Tidak
                 // perlu pada Zink custom (extra/zink-dri3) bila server benar-benar punya DRI3 (Xwayland hasil patch).
-                if (!(ZinkDri3.inUse(ctx) && ShortcutPrefs.dri3(id) && Launcher.dri3XwaylandActive() && !xpp))
+                if (!(ZinkDri3.inUse(ctx, app.id, xpp) && ShortcutPrefs.dri3(id) && Launcher.dri3XwaylandActive() && !xpp))
                     sb.append("export LIBGL_KOPPER_DRI2=true\n")
                 // X++ tidak punya DRI3 yang bisa dipakai Mesa biasa: WSI software (GPU merender, PutImage menampilkan)
                 if (!ShortcutPrefs.dri3(id) || xpp) sb.append("export MESA_VK_WSI_DEBUG=sw\n")
@@ -599,7 +609,7 @@ fi
         // Hanya bila GPU Turnip dipakai aplikasi ini; env buatan pengguna di bawah bisa menimpa (mis. QT_QUICK_BACKEND=software).
         // Dengan Freedreno OpenGL (libGL xlib tanpa EGL) Qt memakai GLX + OpenGL RHI ([FreedrenoGl.QT_ENV]).
         if (xpp && turnipOn && (ShortcutPrefs.triState(s.qtGpu) ?: Cfg.xppQtGpu)) {
-            if (FreedrenoGl.active()) sb.append("export ${FreedrenoGl.QT_ENV}\n")
+            if (FreedrenoGl.active(app.id, xpp)) sb.append("export ${FreedrenoGl.QT_ENV}\n")
             else sb.append("export QT_XCB_GL_INTEGRATION=xcb_egl QSG_RHI_BACKEND=vulkan\n")
         }
         // Program Vulkan/SDL memakai WSI Wayland langsung ke compositor, bukan X11 lewat Xwayland (tanpa DRI3):
@@ -712,7 +722,7 @@ done
         }
         // Aplikasi Flathub (`flatpak run ...`): Wayland dulu, X11/Xwayland hanya cadangan, plus Turnip bila aktif.
         // `flatpak run` membersihkan lingkungan, jadi ini harus berupa opsi di baris perintah (lihat FlatpakWayland).
-        FlatpakWayland.rewrite(ctx, cmd, FlatpakWayland.mode(effectiveEnv(app, s)), turnipOn, xpp)?.let { r ->
+        FlatpakWayland.rewrite(ctx, cmd, FlatpakWayland.mode(effectiveEnv(app, s)), turnipOn, xpp, app.id)?.let { r ->
             cmd = r.command
             sb.append("echo ${q(r.note)}\n")
         }

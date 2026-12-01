@@ -78,8 +78,8 @@ object VulkanDrivers {
     }
 
     /** Path ICD driver Linux terpilih, atau null (otomatis / driver yang dipilih sudah hilang). */
-    fun activeIcd(ctx: Context): String? {
-        val id = Cfg.linuxDriver
+    fun activeIcd(ctx: Context, appId: String? = null): String? {
+        val id = ShortcutPrefs.linuxDriver(appId)
         return if (isLinuxInstalled(ctx, id)) File(File(linuxRoot(ctx), id), ICD).absolutePath else null
     }
 

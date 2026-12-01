@@ -126,6 +126,13 @@ object Cfg {
         get() = TinyPrefs.getBool("gladio", false)
         set(v) = TinyPrefs.setBool("gladio", v)
     /**
+     * Vortek / Gladio benar-benar dipakai hanya bila sakelarnya menyala DAN Display server = X++. Di Xwayland/Wayland
+     * keduanya disembunyikan di Pengaturan; tanpa penjagaan ini sakelar yang tertinggal menyala (mis. setelah pindah
+     * dari X++) tetap memasang ICD/libGL Vortek-Gladio ke guest yang tidak punya jembatannya (layar hitam).
+     */
+    val vortekActive: Boolean get() = vortek && desktopXpp
+    val gladioActive: Boolean get() = gladio && desktopXpp
+    /**
      * Driver OpenGL guest saat GPU (Turnip) menyala, seperti pilihan driver grafis Winlator-Ludashi:
      * "zink" (bawaan; OpenGL di atas Vulkan/Turnip) atau "freedreno" (Gallium freedreno + KGSL langsung, tanpa Vulkan).
      * Tidak berkaitan dengan [gladio].

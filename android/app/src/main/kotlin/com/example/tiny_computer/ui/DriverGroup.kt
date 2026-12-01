@@ -42,14 +42,19 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
+private const val GL_GLADIO = "gladio"
+
 /**
- * Impor + pilih driver seperti halaman Driver DroidDeck: satu tombol "Import" menerima zip/tzst
- * (Linux, Android, atau bundel keduanya), lalu dua dropdown pilihan:
- * driver Vulkan di dalam kontainer (Linux/glibc) dan driver tampilan compositor (Android/Turnip).
+ * Impor + pilih driver seperti halaman Driver DroidDeck, dibagi per grup supaya tidak campur aduk:
+ *  - Driver tampilan compositor (Android/Turnip) + tombol Impor: selalu tampil.
+ *  - Vulkan guest (hanya saat GPU Turnip): Turnip di kontainer ATAU Vortek (Vortek hanya di X++; bila Vortek dipilih,
+ *    driver Vulkan Linux disembunyikan karena ICD-nya diganti Vortek).
+ *  - OpenGL guest (hanya saat GPU Turnip): Zink, Freedreno OpenGL, atau Gladio (Gladio hanya di X++ dan menggantikan
+ *    Zink/Freedreno karena membawa libGL sendiri).
  * Berlaku pada peluncuran berikutnya.
  */
 @Composable
-fun DriverGroup() {
+fun DriverGroup(xpp: Boolean, turnipOn: Boolean) {
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     var linux by remember { mutableStateOf(VulkanDrivers.installedLinux(ctx)) }
@@ -65,6 +70,8 @@ fun DriverGroup() {
     var zkSel by remember { mutableStateOf(Cfg.zinkDri3Id) }
     var zkBusy by remember { mutableStateOf(false) }
     var glSel by remember { mutableStateOf(Cfg.glDriver) }
+    var vortek by remember { mutableStateOf(Cfg.vortek) }
+    var gladio by remember { mutableStateOf(Cfg.gladio) }
     // Turnip Mesa bawaan APK mungkin baru selesai dipasang (MainApplication) saat halaman ini dibuka: muat ulang daftarnya.
     LaunchedEffect(Unit) {
         withContext(Dispatchers.IO) { VulkanDrivers.installBundledLinux(ctx); FreedrenoGl.installBundled(ctx); ZinkDri3.installBundled(ctx) }
@@ -143,59 +150,90 @@ fun DriverGroup() {
         }
     }
 
-    DeckGroup(stringResource(R.string.tc_drv_title), help = stringResource(R.string.tc_drv_hint)) {
+    // ---- Driver tampilan compositor (Android / Turnip): berlaku di semua server dan mode GPU
+    DeckGroup(stringResource(R.string.tc_gfx_compositor_group), help = stringResource(R.string.tc_drv_hint)) {
         DeckActionRow(
             stringResource(R.string.tc_drv_import), null,
             stringResource(if (busy) R.string.tc_drv_importing else R.string.tc_btn_import),
         ) { if (!busy) picker.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zstd", "*/*")) }
-
-        var vortek by remember { mutableStateOf(Cfg.vortek) }
-        DeckToggleRow(stringResource(R.string.tc_vortek), stringResource(R.string.tc_vortek_hint), vortek) { vortek = it; Cfg.vortek = it }
-        var gladio by remember { mutableStateOf(Cfg.gladio) }
-        DeckToggleRow(stringResource(R.string.tc_gladio), stringResource(R.string.tc_gladio_hint), gladio) { gladio = it; Cfg.gladio = it }
-        DeckActionRow(
-            stringResource(R.string.tc_vortek_import), stringResource(R.string.tc_vortek_import_hint),
-            stringResource(if (vortekBusy) R.string.tc_drv_importing else R.string.tc_btn_import),
-        ) { if (!vortekBusy) vortekPicker.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zstd", "*/*")) }
-        // hanya driver hasil impor Vortek; driver Turnip compositor tidak ikut (tidak berbagi driver)
-        val vortekCur = if (vortekSel in vortekList) vortekSel else ""
         DeckChoiceRow(
-            stringResource(R.string.tc_vortek_driver), null,
-            listOf("" to stringResource(R.string.tc_vortek_driver_system)) + vortekList.map { it to VulkanDrivers.vortekLabel(ctx, it) },
-            vortekCur,
-        ) {
-            if (it != vortekCur) Cfg.vortekExtensions = "all"
-            vortekSel = it; Cfg.vortekDriver = it
-        }
-        if (vortekCur.isNotEmpty()) {
-            DeckActionRow(stringResource(R.string.tc_vortek_remove), VulkanDrivers.vortekLabel(ctx, vortekCur), stringResource(R.string.tc_btn_remove)) {
-                VulkanDrivers.removeVortek(ctx, vortekCur); vortekSel = ""; Cfg.vortekExtensions = "all"; vortekList = VulkanDrivers.installedVortek(ctx)
+            stringResource(R.string.tc_drv_android), null,
+            listOf("" to stringResource(R.string.tc_drv_auto)) + android.map { it to VulkanDrivers.label(ctx, it, false) },
+            if (androidSel in android) androidSel else "",
+        ) { androidSel = it; Cfg.androidDriver = it }
+        // driver bawaan APK (turnip25.1.0 / turnip-sdk36) tidak dihapus; hanya hasil impor
+        if (androidSel.isNotEmpty() && androidSel in android && androidSel !in BUNDLED) {
+            DeckActionRow(stringResource(R.string.tc_drv_remove), VulkanDrivers.label(ctx, androidSel, false), stringResource(R.string.tc_btn_remove)) {
+                VulkanDrivers.removeAndroid(ctx, androidSel); androidSel = ""; android = VulkanDrivers.installedAndroid(ctx)
             }
         }
-        if (vortek) VortekSettings(vortekCur)
+    }
 
-        DeckChoiceRow(
-            stringResource(R.string.tc_drv_linux), null,
-            listOf("" to stringResource(R.string.tc_drv_auto)) + linux.map { it to VulkanDrivers.label(ctx, it, true) },
-            if (linuxSel in linux) linuxSel else "",
-        ) { linuxSel = it; Cfg.linuxDriver = it }
-        if (linuxSel.isNotEmpty() && linuxSel in linux) {
-            DeckActionRow(stringResource(R.string.tc_drv_remove), VulkanDrivers.label(ctx, linuxSel, true), stringResource(R.string.tc_btn_remove)) {
-                VulkanDrivers.removeLinux(ctx, linuxSel); linuxSel = ""; linux = VulkanDrivers.installedLinux(ctx)
+    // Vulkan dan OpenGL guest hanya dipakai bila GPU Turnip menyala (VirGL / Off tidak memakainya)
+    if (!turnipOn) return
+
+    // ---- Vulkan guest: Turnip di kontainer ATAU Vortek (saling menggantikan)
+    val vortekOn = xpp && vortek
+    DeckGroup(stringResource(R.string.tc_gfx_vulkan_group), help = stringResource(R.string.tc_gfx_vulkan_hint)) {
+        if (xpp) {
+            DeckChoiceRow(
+                stringResource(R.string.tc_gfx_vulkan_renderer), stringResource(R.string.tc_vortek_hint),
+                listOf(false to stringResource(R.string.tc_gfx_vk_turnip), true to stringResource(R.string.tc_gfx_vk_vortek)),
+                vortek,
+            ) { vortek = it; Cfg.vortek = it }
+        }
+        if (vortekOn) {
+            DeckActionRow(
+                stringResource(R.string.tc_vortek_import), stringResource(R.string.tc_vortek_import_hint),
+                stringResource(if (vortekBusy) R.string.tc_drv_importing else R.string.tc_btn_import),
+            ) { if (!vortekBusy) vortekPicker.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zstd", "*/*")) }
+            // hanya driver hasil impor Vortek; driver Turnip compositor tidak ikut (tidak berbagi driver)
+            val vortekCur = if (vortekSel in vortekList) vortekSel else ""
+            DeckChoiceRow(
+                stringResource(R.string.tc_vortek_driver), null,
+                listOf("" to stringResource(R.string.tc_vortek_driver_system)) + vortekList.map { it to VulkanDrivers.vortekLabel(ctx, it) },
+                vortekCur,
+            ) {
+                if (it != vortekCur) Cfg.vortekExtensions = "all"
+                vortekSel = it; Cfg.vortekDriver = it
+            }
+            if (vortekCur.isNotEmpty()) {
+                DeckActionRow(stringResource(R.string.tc_vortek_remove), VulkanDrivers.vortekLabel(ctx, vortekCur), stringResource(R.string.tc_btn_remove)) {
+                    VulkanDrivers.removeVortek(ctx, vortekCur); vortekSel = ""; Cfg.vortekExtensions = "all"; vortekList = VulkanDrivers.installedVortek(ctx)
+                }
+            }
+            VortekSettings(vortekCur)
+        } else {
+            // driver Vulkan Linux hanya berlaku bila Vortek tidak dipakai (Vortek mengganti ICD guest)
+            DeckChoiceRow(
+                stringResource(R.string.tc_drv_linux), null,
+                listOf("" to stringResource(R.string.tc_drv_auto)) + linux.map { it to VulkanDrivers.label(ctx, it, true) },
+                if (linuxSel in linux) linuxSel else "",
+            ) { linuxSel = it; Cfg.linuxDriver = it }
+            if (linuxSel.isNotEmpty() && linuxSel in linux) {
+                DeckActionRow(stringResource(R.string.tc_drv_remove), VulkanDrivers.label(ctx, linuxSel, true), stringResource(R.string.tc_btn_remove)) {
+                    VulkanDrivers.removeLinux(ctx, linuxSel); linuxSel = ""; linux = VulkanDrivers.installedLinux(ctx)
+                }
             }
         }
+    }
 
-        // Pilihan driver OpenGL guest (seperti Winlator-Ludashi): Zink (bawaan) atau Freedreno OpenGL. Tidak terkait Gladio.
+    // ---- OpenGL guest: Zink, Freedreno OpenGL, atau Gladio (satu pilihan; Gladio hanya di X++)
+    val gladioOn = xpp && gladio
+    DeckGroup(stringResource(R.string.tc_gfx_gl_group), help = stringResource(R.string.tc_gfx_gl_hint)) {
         DeckChoiceRow(
-            stringResource(R.string.tc_gl_driver), stringResource(R.string.tc_gl_driver_hint),
+            stringResource(R.string.tc_gl_driver), if (gladioOn) stringResource(R.string.tc_gladio_hint) else null,
             listOf(
                 FreedrenoGl.DRIVER_ZINK to stringResource(R.string.tc_gl_zink),
                 FreedrenoGl.DRIVER_FREEDRENO to stringResource(R.string.tc_gl_freedreno),
-            ),
-            glSel,
-        ) { glSel = it; Cfg.glDriver = it }
+            ) + (if (xpp) listOf(GL_GLADIO to stringResource(R.string.tc_gfx_gl_gladio)) else emptyList()),
+            if (gladioOn) GL_GLADIO else glSel,
+        ) {
+            if (it == GL_GLADIO) { gladio = true; Cfg.gladio = true }
+            else { gladio = false; Cfg.gladio = false; glSel = it; Cfg.glDriver = it }
+        }
         // Zink custom (DRI3): menggantikan Zink rootfs bila terpasang dan menyala; mati/tidak ada paket = Zink rootfs (fallback).
-        if (glSel == FreedrenoGl.DRIVER_ZINK) {
+        if (!gladioOn && glSel == FreedrenoGl.DRIVER_ZINK) {
             DeckSwitchRow(
                 stringResource(R.string.tc_zdri3_title), stringResource(R.string.tc_zdri3_hint),
                 Cfg.zinkDri3,
@@ -216,7 +254,7 @@ fun DriverGroup() {
                 }
             }
         }
-        if (glSel == FreedrenoGl.DRIVER_FREEDRENO) {
+        if (!gladioOn && glSel == FreedrenoGl.DRIVER_FREEDRENO) {
             DeckActionRow(
                 stringResource(R.string.tc_fdgl_import), stringResource(R.string.tc_fdgl_hint),
                 stringResource(if (fdBusy) R.string.tc_drv_importing else R.string.tc_btn_import),
@@ -231,18 +269,6 @@ fun DriverGroup() {
                 DeckActionRow(stringResource(R.string.tc_fdgl_remove), FreedrenoGl.label(ctx, fdCur), stringResource(R.string.tc_btn_remove)) {
                     FreedrenoGl.remove(ctx, fdCur); fdSel = ""; fdList = FreedrenoGl.installed(ctx)
                 }
-            }
-        }
-
-        DeckChoiceRow(
-            stringResource(R.string.tc_drv_android), null,
-            listOf("" to stringResource(R.string.tc_drv_auto)) + android.map { it to VulkanDrivers.label(ctx, it, false) },
-            if (androidSel in android) androidSel else "",
-        ) { androidSel = it; Cfg.androidDriver = it }
-        // driver bawaan APK (turnip25.1.0 / turnip-sdk36) tidak dihapus; hanya hasil impor
-        if (androidSel.isNotEmpty() && androidSel in android && androidSel !in BUNDLED) {
-            DeckActionRow(stringResource(R.string.tc_drv_remove), VulkanDrivers.label(ctx, androidSel, false), stringResource(R.string.tc_btn_remove)) {
-                VulkanDrivers.removeAndroid(ctx, androidSel); androidSel = ""; android = VulkanDrivers.installedAndroid(ctx)
             }
         }
     }

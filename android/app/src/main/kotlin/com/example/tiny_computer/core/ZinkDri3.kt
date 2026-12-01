@@ -64,8 +64,8 @@ object ZinkDri3 {
     }
 
     /** Folder paket yang dipakai: [Cfg.zinkDri3Id] bila terpasang, kalau kosong/hilang paket pertama. Null bila belum ada. */
-    fun activeDir(ctx: Context): File? {
-        val id = Cfg.zinkDri3Id.takeIf { isInstalled(ctx, it) } ?: installed(ctx).firstOrNull() ?: return null
+    fun activeDir(ctx: Context, appId: String? = null): File? {
+        val id = ShortcutPrefs.zinkVersion(appId).takeIf { isInstalled(ctx, it) } ?: installed(ctx).firstOrNull() ?: return null
         return File(root(ctx), id)
     }
 
@@ -73,8 +73,9 @@ object ZinkDri3 {
      * True bila Zink custom benar-benar akan dipakai: sakelar menyala, ada paket terpasang, dan driver OpenGL-nya Zink
      * (bukan Freedreno OpenGL, bukan Gladio yang memasang libGL-nya sendiri lewat LD_LIBRARY_PATH).
      */
-    fun inUse(ctx: Context): Boolean =
-        Cfg.zinkDri3 && !Cfg.gladio && !FreedrenoGl.selected() && activeDir(ctx) != null
+    fun inUse(ctx: Context, appId: String? = null, xpp: Boolean = Cfg.desktopXpp): Boolean =
+        ShortcutPrefs.zinkCustom(appId) && !ShortcutPrefs.gladioOn(appId, xpp) && !FreedrenoGl.selected(appId, xpp) &&
+            activeDir(ctx, appId) != null
 
     /** Varian tanpa Context untuk kode yang sudah memegang [TinyEnv.app]. */
     fun inUse(): Boolean = runCatching { inUse(TinyEnv.app) }.getOrDefault(false)
@@ -84,9 +85,9 @@ object ZinkDri3 {
      * sehingga guest memakai Zink rootfs (fallback). Hanya LD_LIBRARY_PATH: MESA_LOADER_DRIVER_OVERRIDE=zink dan ICD Vulkan
      * sudah ada di opsi Turnip. Env buatan pengguna (mis. env per Shortcut) diekspor sesudahnya sehingga menimpanya.
      */
-    fun envOpt(ctx: Context): String {
-        if (!inUse(ctx)) return ""
-        val dir = activeDir(ctx) ?: return ""
+    fun envOpt(ctx: Context, appId: String? = null, xpp: Boolean = Cfg.desktopXpp): String {
+        if (!inUse(ctx, appId, xpp)) return ""
+        val dir = activeDir(ctx, appId) ?: return ""
         return " LD_LIBRARY_PATH=${dir.absolutePath}"
     }
 

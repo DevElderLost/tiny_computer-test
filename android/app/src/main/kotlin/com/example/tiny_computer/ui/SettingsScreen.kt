@@ -103,7 +103,7 @@ private fun SettingsTabContent(tab: SettingsTab) {
     when (tab) {
         SettingsTab.APPEARANCE -> AppearanceSettings()
         SettingsTab.DISPLAY -> { DisplaySettings(); MemorySettings(); ReshadeGroup() }
-        SettingsTab.GRAPHICS -> { DriverGroup(); GraphicsSettings() }
+        SettingsTab.GRAPHICS -> GraphicsTab()
         SettingsTab.AUDIO -> AudioSettings()
         SettingsTab.TERMINAL -> { TerminalSettings(); StartupSettings() }
         SettingsTab.ADVANCED -> { FlathubGroup(); LogSettings() }
@@ -177,7 +177,6 @@ private fun DisplaySettings() {
         DeckChoiceRow(stringResource(R.string.tc_disp_upscaler), null, UPSCALERS.mapIndexed { i, n -> i to n }, up) { up = it; Cfg.upscaler = it }
         // HDR10 diputuskan saat compositor dinyalakan, jadi hanya bisa diubah di sini (efek lain ada di menu sesi > Effect)
         DeckSwitchRow(stringResource(R.string.tc_fx_hdr_output), stringResource(R.string.tc_fx_hdr_output_hint), Cfg.hdrOutput) { Cfg.hdrOutput = it }
-        DeckTextRow(stringResource(R.string.tc_disp_driver), Cfg.androidDriver) { Cfg.androidDriver = it.trim() }
         DeckSwitchRow(stringResource(R.string.tc_ui_hidpi_support), stringResource(R.string.tc_ui_apply_on_next_launch), Cfg.isHidpiEnabled) { Cfg.isHidpiEnabled = it }
         DeckTextRow(stringResource(R.string.tc_ui_hidpi_env_var), Cfg.defaultHidpiOpt) { Cfg.defaultHidpiOpt = it }
     }
@@ -208,27 +207,51 @@ private fun MemorySettings() {
     }
 }
 
+private const val GPU_OFF = "off"
+private const val GPU_VIRGL = "virgl"
+private const val GPU_TURNIP = "turnip"
+
+/** Mode akselerasi dari dua sakelar lama (virgl, turnip); bila keduanya menyala (pengaturan lama) Turnip yang dipakai. */
+private fun currentGpuMode() = when {
+    Cfg.turnip -> GPU_TURNIP
+    Cfg.virgl -> GPU_VIRGL
+    else -> GPU_OFF
+}
+
+/**
+ * Tab Graphics: tiap teknologi punya grup sendiri dan pilihan yang saling bentrok dijadikan SATU pilihan, sehingga
+ * tidak bisa aktif bersamaan; setelan milik pilihan yang tidak aktif disembunyikan.
+ *  - Display server (Xwayland / Wayland / X++): setelan X++ hanya muncul di X++, DRI3 dan Fake DRM hanya di Xwayland/Wayland.
+ *  - Mode akselerasi (Off / VirGL / Turnip+Zink): VirGL dan Turnip sama-sama menyediakan OpenGL. Grup Vulkan dan OpenGL
+ *    guest hanya muncul pada Turnip.
+ *  - Vulkan guest (Turnip di kontainer / Vortek) dan OpenGL guest (Zink / Freedreno OpenGL / Gladio); Vortek dan Gladio
+ *    hanya ada di X++ dan menggantikan driver Linux Vulkan / driver OpenGL Zink-Freedreno.
+ */
 @Composable
-private fun GraphicsSettings() {
-    DeckGroup(stringResource(R.string.tc_ui_graphics_acceleration), help = stringResource(R.string.tc_ui_graphics_acceleration_hint)) {
-        DeckTextRow(stringResource(R.string.tc_ui_virgl_server_params), Cfg.defaultVirglCommand, multiline = true) { Cfg.defaultVirglCommand = it }
-        DeckTextRow(stringResource(R.string.tc_ui_virgl_env_var), Cfg.defaultVirglOpt, multiline = true) { Cfg.defaultVirglOpt = it }
-        DeckSwitchRow(stringResource(R.string.tc_ui_enable_virgl), stringResource(R.string.tc_ui_apply_on_next_launch), Cfg.virgl) { Cfg.virgl = it }
-        DeckTextRow(stringResource(R.string.tc_ui_turnip_env_var), Cfg.defaultTurnipOpt, multiline = true) { Cfg.defaultTurnipOpt = it }
-        DeckSwitchRow(stringResource(R.string.tc_ui_enable_turnip_zink), stringResource(R.string.tc_ui_apply_on_next_launch), Cfg.turnip) { Cfg.turnip = it }
-        DeckSwitchRow(stringResource(R.string.tc_ui_enable_d_r_i3), null, Cfg.dri3) { Cfg.dri3 = it }
-        DeckSwitchRow(stringResource(R.string.tc_ui_fake_drm), stringResource(R.string.tc_ui_fake_drm_hint), Cfg.fakeDrm) { Cfg.fakeDrm = it }
-        var displayServer by remember { mutableStateOf(Cfg.displayServer) }
+private fun GraphicsTab() {
+    var server by remember { mutableStateOf(Cfg.displayServer) }
+    var gpu by remember { mutableStateOf(currentGpuMode()) }
+    DisplayServerGroup(server, gpu == GPU_TURNIP) { server = it }
+    GpuModeGroup(gpu) { gpu = it }
+    DriverGroup(xpp = server == Cfg.DISPLAY_XPP, turnipOn = gpu == GPU_TURNIP)
+    DesktopSessionGroup()
+}
+
+@Composable
+private fun DisplayServerGroup(server: String, turnipOn: Boolean, onPick: (String) -> Unit) {
+    DeckGroup(stringResource(R.string.tc_ui_display_server), help = stringResource(R.string.tc_ui_display_server_hint)) {
         DeckChoiceRow(
-            stringResource(R.string.tc_ui_display_server), stringResource(R.string.tc_ui_display_server_hint),
+            stringResource(R.string.tc_gfx_server_row), null,
             listOf(
                 Cfg.DISPLAY_XWAYLAND to stringResource(R.string.tc_ui_display_xwayland),
                 Cfg.DISPLAY_WAYLAND to stringResource(R.string.tc_ui_display_wayland),
                 Cfg.DISPLAY_XPP to stringResource(R.string.tc_ui_display_xpp),
             ),
-            displayServer,
-        ) { displayServer = it; Cfg.displayServer = it }
-        if (displayServer == Cfg.DISPLAY_XPP) {
+            server,
+        ) { Cfg.displayServer = it; onPick(it) }
+    }
+    if (server == Cfg.DISPLAY_XPP) {
+        DeckGroup(stringResource(R.string.tc_gfx_xpp_group)) {
             var xppBackend by remember { mutableStateOf(Cfg.xppBackend) }
             DeckChoiceRow(
                 stringResource(R.string.tc_ui_xpp_backend), stringResource(R.string.tc_ui_xpp_backend_hint),
@@ -257,10 +280,48 @@ private fun GraphicsSettings() {
                 ),
                 surfaceFormat,
             ) { surfaceFormat = it; Cfg.xppSurfaceFormat = it }
+            DeckSwitchRow(stringResource(R.string.tc_ui_xpp_qt_gpu), stringResource(R.string.tc_ui_xpp_qt_gpu_hint), Cfg.xppQtGpu) { Cfg.xppQtGpu = it }
         }
+    } else {
+        // X++ tidak punya DRI3 yang bisa dipakai Mesa (selalu WSI software), jadi DRI3 dan Fake DRM hanya untuk Xwayland/Wayland
+        DeckGroup(stringResource(R.string.tc_gfx_xwayland_group)) {
+            var dri3 by remember { mutableStateOf(Cfg.dri3) }
+            DeckToggleRow(stringResource(R.string.tc_ui_enable_d_r_i3), null, dri3) { dri3 = it; Cfg.dri3 = it }
+            // Fake DRM butuh DRI3 + Turnip (lihat Launcher.fakeDrmActive)
+            if (dri3 && turnipOn) {
+                DeckSwitchRow(stringResource(R.string.tc_ui_fake_drm), stringResource(R.string.tc_ui_fake_drm_hint), Cfg.fakeDrm) { Cfg.fakeDrm = it }
+            }
+        }
+    }
+}
+
+@Composable
+private fun GpuModeGroup(mode: String, onPick: (String) -> Unit) {
+    DeckGroup(stringResource(R.string.tc_ui_graphics_acceleration), help = stringResource(R.string.tc_ui_graphics_acceleration_hint)) {
+        DeckChoiceRow(
+            stringResource(R.string.tc_gfx_mode), stringResource(R.string.tc_gfx_mode_hint),
+            listOf(
+                GPU_OFF to stringResource(R.string.tc_gfx_mode_off),
+                GPU_VIRGL to stringResource(R.string.tc_gfx_mode_virgl),
+                GPU_TURNIP to stringResource(R.string.tc_gfx_mode_turnip),
+            ),
+            mode,
+        ) { Cfg.virgl = it == GPU_VIRGL; Cfg.turnip = it == GPU_TURNIP; onPick(it) }
+        if (mode == GPU_VIRGL) {
+            DeckTextRow(stringResource(R.string.tc_ui_virgl_server_params), Cfg.defaultVirglCommand, multiline = true) { Cfg.defaultVirglCommand = it }
+            DeckTextRow(stringResource(R.string.tc_ui_virgl_env_var), Cfg.defaultVirglOpt, multiline = true) { Cfg.defaultVirglOpt = it }
+        }
+        if (mode == GPU_TURNIP) {
+            DeckTextRow(stringResource(R.string.tc_ui_turnip_env_var), Cfg.defaultTurnipOpt, multiline = true) { Cfg.defaultTurnipOpt = it }
+        }
+    }
+}
+
+@Composable
+private fun DesktopSessionGroup() {
+    DeckGroup(stringResource(R.string.tc_gfx_session_group)) {
         DeckSwitchRow(stringResource(R.string.tc_ui_xfce_compositor), stringResource(R.string.tc_ui_xfce_compositor_hint), Cfg.xfceCompositor) { Cfg.xfceCompositor = it }
         DeckSwitchRow(stringResource(R.string.tc_ui_shortcut_desktop), stringResource(R.string.tc_ui_shortcut_desktop_hint), Cfg.shortcutDesktop) { Cfg.shortcutDesktop = it }
-        DeckSwitchRow(stringResource(R.string.tc_ui_xpp_qt_gpu), stringResource(R.string.tc_ui_xpp_qt_gpu_hint), Cfg.xppQtGpu) { Cfg.xppQtGpu = it }
     }
 }
 
