@@ -172,6 +172,12 @@ object FreedrenoGl {
             }
         }
         if (added.isNotEmpty()) Log.i(TAG, "Freedreno OpenGL bawaan terpasang: $added")
+        // build baru bernama beda (hash commit); yang bawaan lama dibuang, pilihan pengguna dipindah ke yang terbaru
+        val gone = VulkanDrivers.pruneSupersededBundled(root(ctx), names.map { VulkanDrivers.sanitize(it.removeSuffix(".tzst")) }) { isInstalled(ctx, it) }
+        if (gone.isNotEmpty()) {
+            Log.i(TAG, "Freedreno OpenGL bawaan lama dihapus: $gone")
+            gone[Cfg.freedrenoGl]?.let { Cfg.freedrenoGl = it }
+        }
         return added
     }
 

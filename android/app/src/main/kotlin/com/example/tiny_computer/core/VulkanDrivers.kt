@@ -217,7 +217,35 @@ object VulkanDrivers {
             }
         }
         if (added.isNotEmpty()) Log.i(TAG, "Turnip bawaan terpasang: $added")
+        // Id build "devel" memuat hash commit (27.0.0-devel-<rev>), jadi tiap build baru = entri baru. Yang lama dibuang.
+        val gone = pruneSupersededBundled(linuxRoot(ctx), names.map { sanitize(it.removeSuffix(".tzst")) }) { isLinuxInstalled(ctx, it) }
+        if (gone.isNotEmpty()) {
+            Log.i(TAG, "Turnip bawaan lama dihapus (diganti yang terbaru): $gone")
+            gone[Cfg.linuxDriver]?.let { Cfg.linuxDriver = it }
+        }
         return added
+    }
+
+    /** Kunci deret sebuah id paket: "turnip-mesa-27.0.0-devel-ab12cd34" -> "turnip-mesa-27"; id tanpa pola itu = id-nya sendiri. */
+    internal fun seriesKey(id: String): String = Regex("""^(.*?-\d+)\.""").find(id)?.groupValues?.get(1) ?: id
+
+    /**
+     * Hapus paket BAWAAN APK (meta memuat bundledSha256) yang sudah digantikan paket bawaan yang lebih baru di deret yang
+     * sama ([seriesKey]) dan sudah terpasang. Syaratnya pengganti terpasang, jadi APK yang job build-nya gagal (deret itu
+     * tidak ikut dibundel) tidak menghapus driver yang masih berfungsi. Paket hasil impor manual tidak pernah disentuh.
+     * Mengembalikan peta id lama -> id pengganti, untuk memindahkan pilihan pengguna yang ikut terhapus.
+     */
+    internal fun pruneSupersededBundled(root: File, current: Collection<String>, isInstalled: (String) -> Boolean): Map<String, String> {
+        val live = current.filter(isInstalled)
+        val result = linkedMapOf<String, String>()
+        root.listFiles()?.forEach { d ->
+            if (!d.isDirectory || d.name.startsWith(".") || d.name in current) return@forEach
+            val bundled = runCatching { JSONObject(File(d, META).readText()).optString("bundledSha256", "") }.getOrDefault("").isNotEmpty()
+            if (!bundled) return@forEach
+            val repl = live.filter { seriesKey(it) == seriesKey(d.name) }.maxOrNull() ?: return@forEach
+            if (d.deleteRecursively()) result[d.name] = repl
+        }
+        return result
     }
 
     internal fun assetSha256(ctx: Context, path: String): String {

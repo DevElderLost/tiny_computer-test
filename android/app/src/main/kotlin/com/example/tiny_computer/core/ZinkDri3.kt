@@ -129,6 +129,12 @@ object ZinkDri3 {
             }
         }
         if (added.isNotEmpty()) Log.i(TAG, "Zink custom bawaan terpasang: $added")
+        // rilis Mesa baru bernama beda; yang bawaan lama dibuang, pilihan pengguna dipindah ke yang terbaru
+        val gone = VulkanDrivers.pruneSupersededBundled(root(ctx), names.map { VulkanDrivers.sanitize(it.removeSuffix(".tzst")) }) { isInstalled(ctx, it) }
+        if (gone.isNotEmpty()) {
+            Log.i(TAG, "Zink custom bawaan lama dihapus: $gone")
+            gone[Cfg.zinkDri3Id]?.let { Cfg.zinkDri3Id = it }
+        }
         return added
     }
 
