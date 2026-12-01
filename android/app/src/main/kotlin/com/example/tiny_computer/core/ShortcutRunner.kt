@@ -584,8 +584,10 @@ fi
         )?.let { sb.append(it) }
         // Qt di X++: EGL + Vulkan RHI (bukan GLX + Zink/Kopper, yang membuat jendela Qt Quick hitam karena tidak ada DRI3).
         // Hanya bila GPU Turnip dipakai aplikasi ini; env buatan pengguna di bawah bisa menimpa (mis. QT_QUICK_BACKEND=software).
+        // Dengan Freedreno OpenGL (libGL xlib tanpa EGL) Qt memakai GLX + OpenGL RHI ([FreedrenoGl.QT_ENV]).
         if (xpp && turnipOn && (ShortcutPrefs.triState(s.qtGpu) ?: Cfg.xppQtGpu)) {
-            sb.append("export QT_XCB_GL_INTEGRATION=xcb_egl QSG_RHI_BACKEND=vulkan\n")
+            if (FreedrenoGl.active()) sb.append("export ${FreedrenoGl.QT_ENV}\n")
+            else sb.append("export QT_XCB_GL_INTEGRATION=xcb_egl QSG_RHI_BACKEND=vulkan\n")
         }
         // Program Vulkan/SDL memakai WSI Wayland langsung ke compositor, bukan X11 lewat Xwayland (tanpa DRI3):
         // itu jalur yang terbukti jalan (vkcube --wsi wayland dengan Turnip). Berlaku untuk GPU Turnip yang dipilih

@@ -11,8 +11,9 @@ struct NativeRendererConfig {
     bool trueDisplayX{}, performanceMode{true}, presentAtRefreshRate{true}, precisePresentation{};
     // MIT-SHM tidak diiklankan: SysV shm tidak bisa di-attach dari dalam proot (Mesa/Qt/Wine mencetak "Failed to attach to x11 shm").
     bool disableShm{};
-    // DRI3 tidak diiklankan: transport DRI3 server ini memakai AHardwareBuffer khas Winlator, bukan dmabuf, sehingga Mesa biasa
-    // di guest tidak bisa memakainya. Tanpa DRI3 Mesa/Zink memakai jalur WSI software (GPU merender, hasilnya dikirim lewat PutImage).
+    // DRI3 tidak diiklankan: transport DRI3 bawaan server ini memakai AHardwareBuffer khas Winlator, bukan dmabuf, sehingga Mesa
+    // biasa di guest tidak bisa memakainya. Tanpa DRI3 Mesa/Zink memakai jalur WSI software (GPU merender, hasilnya dikirim lewat PutImage).
+    // Bila diiklankan, PixmapFromBuffer juga menerima memfd (berkas biasa) dari guest glibc: lihat ProcDRI3 di native_extensions.cpp.
     bool disableDri3{};
     // RENDER tidak diiklankan: server ini hanya mengimplementasikan subset kursor (CreatePicture/CreateCursor/CreateAnimCursor);
     // Composite, FillRectangles, SetPictureFilter, glyph, trapezoid, dan A8 tidak ada. cairo-xlib (GTK3: xfwm4, xfce4-panel,

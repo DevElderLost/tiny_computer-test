@@ -1,6 +1,7 @@
 #include "core/drawable.h"
 #include "core/pixmap.h"
 #include "core/xscreen.h"
+#include <unistd.h>
 
 namespace xorg {
 
@@ -21,5 +22,7 @@ Pixmap::Pixmap(u32 id, u16 width, u16 height, u8 depth, sp<Drawable> shared)
 }
 
 Pixmap::~Pixmap() {}
+
+ForeignBuffer::~ForeignBuffer() { if (fd >= 0) close(fd); }
 
 }  // namespace xorg

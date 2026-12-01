@@ -93,7 +93,7 @@ done
 readelf -d "$gl" | grep -qE 'RUNPATH|RPATH' && check "tanpa RUNPATH/RPATH" no || check "tanpa RUNPATH/RPATH" ok
 readelf -d "$gl" | grep -q 'SONAME.*\[libGL\.so\.1\]' && check "soname libGL.so.1" ok || check "soname libGL.so.1" no
 strs=$(strings "$gl")
-for s in /dev/kgsl-3d0 XLIB_NO_SHM; do
+for s in /dev/kgsl-3d0 XLIB_NO_SHM XLIB_DRI3_MEMFD; do
   [ "$(printf '%s\n' "$strs" | grep -cx -- "$s")" -gt 0 ] && check "berisi $s" ok || check "berisi $s" no
 done
 for sym in glGetString glXMakeCurrent glXGetProcAddressARB glXSwapBuffers; do

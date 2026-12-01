@@ -26,7 +26,9 @@ import kotlin.math.roundToInt
  * mengubah batasan DRI3 di bawah.
  *
  * Batasan: DRI3/Present milik server ini memakai transport AHardwareBuffer khas Winlator, bukan dmabuf. Mesa biasa di Debian
- * tidak memakainya (jatuh ke software/XRender), jadi Vulkan/Turnip lewat X11 tidak berfungsi di mode ini.
+ * tidak memakainya (jatuh ke software/XRender), jadi Vulkan/Turnip lewat X11 tidak berfungsi di mode ini. DRI3 karena itu
+ * hanya diiklankan saat Freedreno OpenGL aktif: PixmapFromBuffer lalu juga menerima memfd dari libGL Freedreno glibc
+ * (extra/freedreno-gl/glibc-dri3-memfd.patch), yang disalin server ke pixmap setiap Present.
  *
  * RENDER (A1/A8/RGB24/ARGB32, Composite, FillRectangles, glyph, trapezoid), Composite (overlay = root), Damage, XFixes dan SHAPE
  * diimplementasikan di server; compositor xfwm4 berjalan di atas server ini.
@@ -45,6 +47,8 @@ object XppHost {
     private var bufferCount = 0
     private var memLimitMb = 0
     private var trueDisplayX = false
+    /** DRI3 (transport memfd) diiklankan: hanya saat Freedreno OpenGL aktif ([FreedrenoGl.active]). */
+    private var dri3 = false
     /** Batas FPS khusus sesi Shortcut yang menyalakan server ini; null = [Cfg.fpsLimit]. */
     @Volatile private var fpsLimitOverride: Int? = null
     private var boundSocket: String? = null
@@ -116,8 +120,11 @@ object XppHost {
         val wantMem = if (wantBackend == NativeX11.BACKEND_VULKAN) (memLimitOverride ?: Cfg.compositorMemMb).coerceIn(0, 32767) else 0
         // DisplayX+ hanya bermakna pada backend DisplayX (bridge soket dibuat di sisi native hanya untuk kombinasi itu).
         val wantTrueDisplayX = wantBackend == NativeX11.BACKEND_DISPLAYX && (displayXPlusOverride ?: Cfg.xppDisplayXPlus)
+        // DRI3 hanya untuk libGL Freedreno glibc (jalur memfd di native_extensions.cpp). Mesa biasa tetap tidak melihat DRI3 supaya
+        // Zink/Turnip memakai WSI software seperti sebelumnya.
+        val wantDri3 = com.example.tiny_computer.core.FreedrenoGl.active()
         if (handle != 0L && width == w && height == h && backend == wantBackend && presentMode == wantPresent &&
-            bufferCount == wantBuffer && memLimitMb == wantMem && trueDisplayX == wantTrueDisplayX &&
+            bufferCount == wantBuffer && memLimitMb == wantMem && trueDisplayX == wantTrueDisplayX && dri3 == wantDri3 &&
             boundSocket == sock.absolutePath) {
             return true
         }
@@ -134,7 +141,7 @@ object XppHost {
             }
             // server tidak pernah menghapus soket yang masih ada; sisa soket dari proses sebelumnya dibuang di sini
             if (sock.exists()) sock.delete()
-            var flags = NativeX11.FLAG_NO_MIT_SHM or NativeX11.FLAG_NO_DRI3 or
+            var flags = NativeX11.FLAG_NO_MIT_SHM or (if (wantDri3) 0 else NativeX11.FLAG_NO_DRI3) or
                 if (wantBackend == NativeX11.BACKEND_DISPLAYX) NativeX11.FLAG_PERFORMANCE or NativeX11.FLAG_PRESENT_AT_REFRESH else 0
             if (wantTrueDisplayX) flags = flags or NativeX11.FLAG_TRUE_DISPLAYX
             flags = flags or (wantBuffer shl 12) or (wantMem shl 16) // bit 12-15 buffering, bit 16-30 batas memori (MiB)
@@ -150,6 +157,7 @@ object XppHost {
             bufferCount = wantBuffer
             memLimitMb = wantMem
             trueDisplayX = wantTrueDisplayX
+            dri3 = wantDri3
             // jalur shm tidak dipakai (MIT-SHM tidak diiklankan), tetap diberikan karena parameter wajib
             NativeX11.nativeStart(h0, sock.absolutePath, File(sock.parentFile, ".xpp-shm").absolutePath)
             boundSocket = sock.absolutePath

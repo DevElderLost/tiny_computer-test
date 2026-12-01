@@ -913,8 +913,12 @@ export PROOT_LOADER_32=${'$'}DATA_DIR/applib/libproot-loader32.so""".trimIndent(
      * (Turnip mati). Dipakai skrip desktop X++ dan sesi desktop Shortcut; skrip aplikasi Shortcut memasangnya sendiri per
      * pilihan GPU aplikasi ([ShortcutRunner.script]).
      */
-    internal fun qtGpuEnv(on: Boolean = Cfg.xppQtGpu): String =
-        if (Cfg.turnip && on) "export QT_XCB_GL_INTEGRATION=xcb_egl QSG_RHI_BACKEND=vulkan\n" else ""
+    internal fun qtGpuEnv(on: Boolean = Cfg.xppQtGpu): String = when {
+        !Cfg.turnip || !on -> ""
+        // Freedreno OpenGL (libGL xlib, tanpa EGL): Qt harus memakai GLX + OpenGL RHI, bukan EGL + Vulkan RHI.
+        FreedrenoGl.active() -> "export ${FreedrenoGl.QT_ENV}\n"
+        else -> "export QT_XCB_GL_INTEGRATION=xcb_egl QSG_RHI_BACKEND=vulkan\n"
+    }
 
     internal fun waylandSessionEnv(wayland: Boolean = Cfg.desktopWayland): String = if (wayland) {
         "XDG_RUNTIME_DIR=/tmp WAYLAND_DISPLAY=wayland-0 SDL_VIDEODRIVER=wayland,x11 " +

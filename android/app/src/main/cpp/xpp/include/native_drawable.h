@@ -15,6 +15,8 @@ public:
     void DrawLines(const Point*, u32, u32, u32) override;
     void DrawPolySegments(const PolySegment*, u32, u32, u32) override;
     void* Map() override;
+    // Salin-saat-tulis bila adegan/GPU masih memegang snapshot lama, lalu petakan: untuk pengisi langsung (DRI3 memfd).
+    void* WritableMap() { Writable(); return Map(); }
     u32 GetStride() override { return stride; }
     AHardwareBuffer* HardwareBuffer() const { return buffer; }
     sp<const std::vector<u8>> Pixels() const { return pixels; }

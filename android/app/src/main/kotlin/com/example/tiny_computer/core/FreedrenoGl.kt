@@ -86,9 +86,47 @@ object FreedrenoGl {
      */
     fun envOpt(ctx: Context): String {
         val dir = activeDir(ctx) ?: return ""
+        ensureGlvndShims(dir)
         return " LD_LIBRARY_PATH=${dir.absolutePath} GALLIUM_DRIVER=freedreno MESA_LOADER_DRIVER_OVERRIDE=kgsl" +
-            " MESA_GL_VERSION_OVERRIDE=3.3 FD_MESA_DEBUG=hiprio,sysmem vblank_mode=0 XLIB_NO_SHM=true"
+            " MESA_GL_VERSION_OVERRIDE=3.3 FD_MESA_DEBUG=hiprio,sysmem vblank_mode=0 XLIB_NO_SHM=true" +
+            // DRI3 memfd (lihat XppHost/native_extensions.cpp): hanya dipakai bila libGL membawa jalur memfd (glibc-dri3-memfd.patch);
+            // libGL lama mengabaikan variabel ini. Hanya bila X++ benar-benar mengiklankan DRI3 (Freedreno OpenGL aktif).
+            (if (Cfg.desktopXpp) " XLIB_DRI3_MEMFD=true" else "")
     }
+
+    /** True bila Freedreno OpenGL dipilih DAN sudah ada paket terpasang (jadi env [envOpt] benar-benar dipakai). */
+    fun active(): Boolean = selected() && runCatching { activeDir(TinyEnv.app) != null }.getOrDefault(false)
+
+    /**
+     * Nama library GL milik glvnd Debian yang dimuat Qt6/GTK/aplikasi modern, BUKAN `libGL.so.1`: Qt6 menaut `libOpenGL.so.0`
+     * (fungsi gl*) dan `libGLX.so.0` (glX*) milik glvnd. Tanpa pengalih, `LD_LIBRARY_PATH=<freedreno>` hanya menang untuk
+     * program yang menaut `libGL.so.1` langsung (mis. gltest.bin), sedangkan kdenlive tetap jatuh ke libGLX_mesa Debian
+     * (tanpa driver KGSL, tanpa DRI3/MIT-SHM di X++) dan gagal: "failed to create drawable".
+     * Lib Freedreno bersifat monolitik (libGL xlib: gl* + glX*), jadi cukup dua symlink di folder yang sama; pemuat glibc
+     * mengenali berkas yang sama (dev/inode) dan hanya memuatnya sekali.
+     */
+    private val glvndNames = listOf("libGLX.so.0", "libOpenGL.so.0")
+
+    private fun ensureGlvndShims(dir: File) {
+        for (name in glvndNames) {
+            val link = File(dir, name)
+            try {
+                if (runCatching { android.system.Os.readlink(link.path) }.getOrNull() == LIB) continue
+                link.delete()
+                android.system.Os.symlink(LIB, link.path) // relatif: tetap valid di path host maupun path guest
+            } catch (e: Exception) {
+                Log.w(TAG, "symlink glvnd $name gagal", e)
+            }
+        }
+    }
+
+    /**
+     * Env Qt untuk Freedreno OpenGL: GLX + OpenGL RHI. Build libGL Freedreno tidak punya EGL (egl=disabled) dan libEGL Debian
+     * tidak punya driver KGSL, jadi `xcb_egl` + `QSG_RHI_BACKEND=vulkan` (bawaan Qt di X++, [Launcher.qtGpuEnv]) membuat Qt
+     * gagal ("Xcb EGL gl-integration initialize failed", "DRI3 error: Could not get DRI3 device").
+     * QSG_RENDER_LOOP=basic: satu thread GL (libGL xlib tidak dirancang untuk konteks GL lintas-thread Qt Quick).
+     */
+    const val QT_ENV = "QT_XCB_GL_INTEGRATION=xcb_glx QSG_RHI_BACKEND=opengl QSG_RENDER_LOOP=basic QT_OPENGL=desktop"
 
     private val zinkVars = Regex("""\s*(?:MESA_LOADER_DRIVER_OVERRIDE|ZINK_[A-Z_]+)=\S+""")
 
@@ -175,6 +213,7 @@ object FreedrenoGl {
             // proses guest berjalan sebagai uid yang sama, tapi tetap buat dapat dibaca/dieksekusi
             target.setExecutable(true, false); target.setReadable(true, false)
             File(target, LIB).apply { setReadable(true, false); setExecutable(true, false) }
+            ensureGlvndShims(target)
             return id
         } finally {
             tmp.deleteRecursively()

@@ -1,0 +1,263 @@
+diff --git a/src/gallium/winsys/sw/xlib/xlib_sw_winsys.c b/src/gallium/winsys/sw/xlib/xlib_sw_winsys.c
+index 11720a1..41dd959 100644
+--- a/src/gallium/winsys/sw/xlib/xlib_sw_winsys.c
++++ b/src/gallium/winsys/sw/xlib/xlib_sw_winsys.c
+@@ -56,6 +56,10 @@
+ #include <xcb/sync.h>
+ #include "util/log.h"
+ #include "util/os_file.h"
++#include <fcntl.h>
++#include <sys/mman.h>
++#include <sys/syscall.h>
++#include <unistd.h>
+ #endif
+ 
+ DEBUG_GET_ONCE_BOOL_OPTION(xlib_no_shm, "XLIB_NO_SHM", false)
+@@ -97,6 +101,15 @@ struct xlib_displaytarget
+    xcb_pixmap_t pixmap;
+    xcb_sync_fence_t idle_fence;
+    uint32_t serial;
++
++   /* memfd presentation (glibc guests: no gralloc, so no "direct" buffers).  ->data is a MAP_SHARED mapping of memfd, which the
++    * server reads itself through DRI3 PixmapFromBuffer + Present instead of us pushing the pixels with XPutImage.  Unlike the
++    * direct path the fd is not spent by the binding (a dup goes to the server), so the display target can follow its drawable.
++    */
++   bool memfd_dri3;          /**< ->data is a memfd mapping */
++   bool memfd_failed;        /**< the server refused it: use XPutImage from now on */
++   int memfd;
++   size_t memfd_size;
+ #endif
+ };
+ 
+@@ -108,6 +121,10 @@ struct xlib_sw_winsys
+ {
+    struct sw_winsys base;
+    Display *display;
++#ifdef HAVE_X11_DRM
++   /* XLIB_DRI3_MEMFD: 0 = not probed yet, 1 = server takes memfd buffers, -1 = it does not */
++   int memfd_dri3;
++#endif
+ };
+ 
+ 
+@@ -127,6 +144,62 @@ xlib_displaytarget(struct sw_displaytarget *dt)
+ static void xlib_dri3_display(struct xlib_displaytarget *xlib_dt,
+                               struct xlib_drawable *xlib_drawable);
+ static void xlib_dri3_destroy(struct xlib_displaytarget *xlib_dt);
++static bool xlib_memfd_display(struct xlib_displaytarget *xlib_dt,
++                               struct xlib_drawable *xlib_drawable);
++static void xlib_memfd_destroy(struct xlib_displaytarget *xlib_dt);
++
++DEBUG_GET_ONCE_BOOL_OPTION(xlib_dri3_memfd, "XLIB_DRI3_MEMFD", false)
++
++/**
++ * True when the server advertises DRI3 and Present.  Only asks the server (QueryVersion), nothing that would leave a
++ * descriptor queued on the connection.  Probed once per winsys.
++ */
++static bool
++xlib_memfd_supported(struct xlib_sw_winsys *ws)
++{
++   if (ws->memfd_dri3 == 0) {
++      xcb_connection_t *c = XGetXCBConnection(ws->display);
++      const xcb_query_extension_reply_t *dri3 = xcb_get_extension_data(c, &xcb_dri3_id);
++      const xcb_query_extension_reply_t *present = xcb_get_extension_data(c, &xcb_present_id);
++      ws->memfd_dri3 = -1;
++      if (dri3 && dri3->present && present && present->present) {
++         xcb_dri3_query_version_reply_t *v =
++            xcb_dri3_query_version_reply(c, xcb_dri3_query_version(c, 1, 0), NULL);
++         if (v) {
++            ws->memfd_dri3 = 1;
++            free(v);
++         }
++      }
++      mesa_logi("xlib: DRI3 memfd presentation %s",
++                ws->memfd_dri3 > 0 ? "enabled" : "unavailable (server has no DRI3/Present)");
++   }
++   return ws->memfd_dri3 > 0;
++}
++
++/* Back the display target with a memfd the server can be handed. */
++static void *
++alloc_memfd(struct xlib_displaytarget *xlib_dt, size_t size)
++{
++   int fd = (int) syscall(SYS_memfd_create, "xlib-displaytarget", 1 /* MFD_CLOEXEC */);
++   if (fd < 0)
++      return NULL;
++
++   if (ftruncate(fd, size) != 0) {
++      close(fd);
++      return NULL;
++   }
++
++   void *p = mmap(NULL, size, PROT_READ | PROT_WRITE, MAP_SHARED, fd, 0);
++   if (p == MAP_FAILED) {
++      close(fd);
++      return NULL;
++   }
++
++   xlib_dt->memfd = fd;
++   xlib_dt->memfd_size = size;
++   xlib_dt->memfd_dri3 = true;
++   return p;
++}
+ #endif
+ 
+ 
+@@ -294,6 +367,18 @@ xlib_displaytarget_destroy(struct sw_winsys *ws,
+       FREE(xlib_dt);
+       return;
+    }
++
++   if (xlib_dt->memfd_dri3) {
++      xlib_memfd_destroy(xlib_dt);
++      if (xlib_dt->tempImage) {
++         xlib_dt->tempImage->data = NULL;   /* the memfd mapping is not malloc'ed */
++         XDestroyImage(xlib_dt->tempImage);
++      }
++      if (xlib_dt->gc)
++         XFreeGC(xlib_dt->display, xlib_dt->gc);
++      FREE(xlib_dt);
++      return;
++   }
+ #endif
+ 
+    if (xlib_dt->data) {
+@@ -534,6 +619,110 @@ xlib_dri3_destroy(struct xlib_displaytarget *xlib_dt)
+ 
+    xcb_flush(c);
+ }
++
++/**
++ * Present the memfd-backed display target: the server reads the pixels out of the memfd itself (DRI3 PixmapFromBuffer), so
++ * nothing is pushed through the X socket.  The pixmap is bound to the window on first use and again whenever the window changes.
++ *
++ * The server copies the buffer while it handles PresentPixmap, and the next frame is written into the same memory, so this
++ * waits for the server to have handled the request (one round trip, GetInputFocus) before returning.  Returns false, for the
++ * rest of the display target's life, when the server will not take the buffer: the caller then uses XPutImage as before.
++ */
++static bool
++xlib_memfd_display(struct xlib_displaytarget *xlib_dt,
++                   struct xlib_drawable *xlib_drawable)
++{
++   xcb_connection_t *c = XGetXCBConnection(xlib_dt->display);
++   xcb_generic_error_t *error;
++
++   if (xlib_dt->pixmap && xlib_dt->drawable != xlib_drawable->drawable) {
++      xcb_free_pixmap(c, xlib_dt->pixmap);
++      xlib_dt->pixmap = 0;
++   }
++
++   if (!xlib_dt->pixmap) {
++      /* Ask first (see xlib_dri3_bind): a GLX drawable may be a pixmap, and a rejected PixmapFromBuffer would leave the fd
++       * queued on the connection.  This request carries nothing.
++       */
++      xcb_get_window_attributes_reply_t *attr =
++         xcb_get_window_attributes_reply(c,
++                                         xcb_get_window_attributes(c, xlib_drawable->drawable),
++                                         &error);
++      if (!attr) {
++         free(error);
++         goto fail;
++      }
++      free(attr);
++
++      int fd = fcntl(xlib_dt->memfd, F_DUPFD_CLOEXEC, 3);
++      if (fd < 0)
++         goto fail;
++
++      xlib_dt->pixmap = xcb_generate_id(c);
++      /* takes ownership of fd whether or not the request succeeds */
++      xcb_void_cookie_t cookie =
++         xcb_dri3_pixmap_from_buffer_checked(c, xlib_dt->pixmap,
++                                             xlib_drawable->drawable,
++                                             xlib_dt->stride * xlib_dt->height,
++                                             xlib_dt->width, xlib_dt->height,
++                                             xlib_dt->stride,
++                                             xlib_drawable->depth,
++                                             util_format_get_blocksizebits(xlib_dt->format),
++                                             fd);
++      error = xcb_request_check(c, cookie);
++      if (error) {
++         mesa_loge("xlib: DRI3 PixmapFromBuffer (memfd) failed (X error %d), using XPutImage",
++                   error->error_code);
++         free(error);
++         xlib_dt->pixmap = 0;
++         goto fail;
++      }
++
++      xlib_dt->drawable = xlib_drawable->drawable;
++   }
++
++   xcb_present_pixmap(c, xlib_drawable->drawable, xlib_dt->pixmap,
++                      xlib_dt->serial++,
++                      0,                    /* valid region: whole pixmap */
++                      0,                    /* update region: whole pixmap */
++                      0, 0,                 /* x_off, y_off */
++                      0,                    /* target_crtc */
++                      0,                    /* wait_fence */
++                      0,                    /* idle_fence */
++                      0,                    /* options */
++                      0, 0, 0,              /* target_msc, divisor, remainder */
++                      0, NULL);             /* notifies */
++
++   /* the server has copied the memfd once it has answered a later request */
++   free(xcb_get_input_focus_reply(c, xcb_get_input_focus(c), NULL));
++   return true;
++
++fail:
++   xlib_dt->memfd_failed = true;
++   return false;
++}
++
++
++static void
++xlib_memfd_destroy(struct xlib_displaytarget *xlib_dt)
++{
++   if (xlib_dt->pixmap) {
++      xcb_connection_t *c = XGetXCBConnection(xlib_dt->display);
++      xcb_free_pixmap(c, xlib_dt->pixmap);
++      xcb_flush(c);
++      xlib_dt->pixmap = 0;
++   }
++
++   if (xlib_dt->data) {
++      munmap(xlib_dt->data, xlib_dt->memfd_size);
++      xlib_dt->data = NULL;
++   }
++
++   if (xlib_dt->memfd >= 0)
++      close(xlib_dt->memfd);
++   xlib_dt->memfd = -1;
++   xlib_dt->memfd_dri3 = false;
++}
+ #endif /* HAVE_X11_DRM */
+ 
+ 
+@@ -559,6 +748,10 @@ xlib_sw_display(struct xlib_drawable *xlib_drawable,
+       xlib_dri3_display(xlib_dt, xlib_drawable);
+       return;
+    }
++
++   if (xlib_dt->memfd_dri3 && !xlib_dt->memfd_failed &&
++       xlib_memfd_display(xlib_dt, xlib_drawable))
++      return;
+ #endif
+ 
+    if (firsttime) {
+@@ -682,7 +875,15 @@ xlib_displaytarget_create(struct sw_winsys *winsys,
+    xlib_dt->stride = align(util_format_get_stride(format, width), alignment);
+    size = xlib_dt->stride * nblocksy;
+ 
+-   if (!debug_get_option_xlib_no_shm() &&
++#ifdef HAVE_X11_DRM
++   xlib_dt->memfd = -1;
++   if (debug_get_option_xlib_dri3_memfd() &&
++       xlib_memfd_supported((struct xlib_sw_winsys *)winsys))
++      xlib_dt->data = alloc_memfd(xlib_dt, size);
++#endif
++
++   if (!xlib_dt->data &&
++       !debug_get_option_xlib_no_shm() &&
+        XQueryExtension(xlib_dt->display, "MIT-SHM", &ignore, &ignore, &ignore)) {
+       xlib_dt->data = alloc_shm(xlib_dt, size);
+       if (xlib_dt->data) {

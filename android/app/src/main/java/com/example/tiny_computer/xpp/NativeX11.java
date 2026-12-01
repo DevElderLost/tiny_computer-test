@@ -25,7 +25,11 @@ public final class NativeX11 {
     public static final int FLAG_PRECISE_PRESENTATION = 8;
     /** MIT-SHM tidak diiklankan (SysV shm tidak bisa di-attach lewat proot). */
     public static final int FLAG_NO_MIT_SHM = 16;
-    /** DRI3 tidak diiklankan (Mesa biasa tidak bisa memakai transport AHardwareBuffer); Zink/Turnip memakai WSI software. */
+    /**
+     * DRI3 tidak diiklankan (Mesa biasa tidak bisa memakai transport AHardwareBuffer); Zink/Turnip memakai WSI software.
+     * XppHost tidak memasang bit ini saat Freedreno OpenGL aktif: DRI3 diiklankan dan PixmapFromBuffer menerima memfd dari libGL
+     * Freedreno glibc (selain soket AHardwareBuffer milik klien bionic).
+     */
     public static final int FLAG_NO_DRI3 = 32;
     /** Tidak lagi dipakai oleh XppHost: RENDER sekarang diimplementasikan. Flag tetap ada untuk debugging. */
     public static final int FLAG_NO_RENDER = 64;

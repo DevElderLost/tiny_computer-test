@@ -11,7 +11,10 @@
 #include <X11/extensions/dri3proto.h>
 #include <X11/extensions/presentproto.h>
 #include <X11/extensions/syncproto.h>
+#include "native_drawable.h"
 #include <sys/socket.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <cerrno>
 
 namespace xorg {
@@ -40,6 +43,36 @@ void XClient::FinishDRI3Import() {
         WriteImmediately(&error, sizeof(error));
     }
 }
+// Salin isi memfd klien ke drawable CPU pixmap. pread (bukan mmap): klien yang memotong berkas hanya menghasilkan bacaan pendek,
+// tidak SIGBUS di thread server. Dipanggil saat import dan pada setiap PresentPixmap (klien menulis ulang buffer yang sama).
+static void SyncForeignPixmap(Pixmap& pm) {
+    ForeignBuffer* fb = pm.foreign.get();
+    auto* nd = static_cast<NativeDrawable*>(pm.GetDrawable());
+    if (!fb || fb->fd < 0 || !nd) return;
+    const size_t rowBytes = size_t(pm.width) * 4;
+    auto* dst = static_cast<u8*>(nd->WritableMap());
+    const size_t dstStride = nd->GetStride();
+    auto readFull = [&](u8* out, size_t len, off_t off) {
+        size_t done = 0;
+        while (done < len) {
+            const ssize_t n = pread(fb->fd, out + done, len - done, off + off_t(done));
+            if (n < 0) { if (errno == EINTR) continue; return; }
+            if (n == 0) return;
+            done += size_t(n);
+        }
+    };
+    if (fb->stride == rowBytes && dstStride == rowBytes) readFull(dst, rowBytes * pm.height, off_t(fb->offset));
+    else for (u32 row = 0; row < pm.height; ++row)
+        readFull(dst + size_t(row) * dstStride, rowBytes, off_t(fb->offset) + off_t(u64(row) * fb->stride));
+    if (pm.depth == 24) {
+        // depth 24: alpha tidak berarti (klien GL menulis BGRX/alpha 0); jadikan opaque seperti CopyAreaFrom 24 -> 32.
+        for (u32 row = 0; row < pm.height; ++row) {
+            auto* px = reinterpret_cast<u32*>(dst + size_t(row) * dstStride);
+            for (u32 i = 0; i < pm.width; ++i) px[i] |= 0xff000000u;
+        }
+    }
+}
+
 void XClient::ProcDRI3() {
     auto* req = GetRequestData<xReq>();
     switch (req->data) {
@@ -65,16 +98,18 @@ void XClient::ProcDRI3() {
     }
     case X_DRI3PixmapFromBuffer:
     case xDRI3PixmapFromBuffers: {
-        u32 pixmap{}, drawable{}; u16 width{}, height{}; u8 depth{};
+        u32 pixmap{}, drawable{}, strideBytes{}, offsetBytes{}; u16 width{}, height{}; u8 depth{}, bpp{};
         if (req->data == X_DRI3PixmapFromBuffer) {
             CHECK_REQUEST_SIZE_STRICT(xDRI3PixmapFromBufferReq);
             auto* r = GetRequestData<xDRI3PixmapFromBufferReq>();
             pixmap = r->pixmap; drawable = r->drawable; width = r->width; height = r->height; depth = r->depth;
+            strideBytes = r->stride; bpp = r->bpp;
         } else {
             CHECK_REQUEST_SIZE_STRICT(xDRI3PixmapFromBuffersReq);
             auto* r = GetRequestData<xDRI3PixmapFromBuffersReq>();
             if (r->num_buffers != 1) throw BadMatchError();
             pixmap = r->pixmap; drawable = r->window; width = r->width; height = r->height; depth = r->depth;
+            strideBytes = r->stride0; offsetBytes = r->offset0; bpp = r->bpp;
         }
         base::ScopedFD transfer(ConsumeRequestFd());
         if (!GetDrawable(drawable) && !ResolveGLXDrawable(drawable))
@@ -86,6 +121,29 @@ void XClient::ProcDRI3() {
                 LOGE("DRI3 invalid pixmap format: drawable={} pixmap={} size={}x{} depth={}",
                      drawable, pixmap, width, height, static_cast<int>(depth));
             throw BadMatchError();
+        }
+        // Guest glibc (libGL Freedreno xlib, tanpa gralloc): fd-nya memfd (berkas biasa), bukan soket AHardwareBuffer.
+        // Disalin dengan pread ke pixmap CPU; tidak ada thread/handshake sehingga pixmap langsung siap dipakai Present.
+        struct stat st{};
+        if (transfer.Handle() < 0 || fstat(transfer.Handle(), &st) != 0) throw BadMatchError();
+        if (!S_ISSOCK(st.st_mode)) {
+            const u64 rowBytes = u64(width) * 4;
+            const u64 need = u64(offsetBytes) + u64(strideBytes) * height;
+            if (!S_ISREG(st.st_mode) || bpp != 32 || (strideBytes & 3) || strideBytes < rowBytes ||
+                need > (u64(256) << 20) || u64(st.st_size) < need) {
+                if (static_cast<NativeScreen&>(server.GetScreen()).DiagnosticsEnabled())
+                    LOGE("DRI3 memfd ditolak: pixmap={} {}x{} depth={} bpp={} stride={} offset={} size={} reg={}",
+                         pixmap, width, height, static_cast<int>(depth), static_cast<int>(bpp), strideBytes, offsetBytes,
+                         static_cast<u64>(st.st_size), S_ISREG(st.st_mode) ? 1 : 0);
+                throw BadMatchError();
+            }
+            auto p = std::make_shared<Pixmap>(server.GetScreen(), pixmap, width, height, depth);
+            p->foreign = std::make_shared<ForeignBuffer>();
+            p->foreign->fd = transfer.Release();
+            p->foreign->stride = strideBytes; p->foreign->offset = offsetBytes;
+            SyncForeignPixmap(*p);
+            AddResource(p);
+            return;
         }
         // Only this client's request stream is suspended. Transport I/O must
         // not hold XServer::Lock or stall input and unrelated X11 clients.
@@ -175,6 +233,9 @@ void XClient::ProcPresent() {
                 Trace("PresentPixmap#%u win=0x%x pixmap=0x%x serial=%u", n, unsigned(r->window), unsigned(r->pixmap),
                       unsigned(r->serial));
         }
+        // Pixmap dari memfd klien: ambil isi terbaru sebelum adegan mengambil snapshot drawable. Salinan sudah selesai di sini,
+        // jadi buffer klien langsung bebas (idle fence tetap dipicu oleh jalur Present yang sama).
+        if (pixmap->foreign) SyncForeignPixmap(*pixmap);
         auto ticket = std::make_shared<PresentTicket>();
         ticket->window = r->window; ticket->pixmap = r->pixmap; ticket->serial = r->serial;
         ticket->waitFence = r->wait_fence; ticket->idleFence = r->idle_fence; ticket->opcode = req->reqType;
