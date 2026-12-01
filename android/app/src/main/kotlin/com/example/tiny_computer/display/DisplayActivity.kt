@@ -485,7 +485,7 @@ class DisplayActivity : ComponentActivity(), SurfaceHolder.Callback {
         val refresh = (getSystemService(Context.WINDOW_SERVICE) as WindowManager).defaultDisplay.refreshRate
 
         ScreenFx.applyDisplayMode()
-        WaylandCompositor.nativeSetUpscaler(Cfg.upscaler)
+        WaylandCompositor.nativeSetUpscaler(ShortcutPrefs.upscaler(currentApp))
         // present mode, buffering, dan batas memori compositor: pilihan khusus aplikasi Shortcut ini (currentApp) atau pengaturan utama
         WaylandCompositor.nativeSetMemoryLimit(ShortcutPrefs.compositorMemMb(currentApp))
         WaylandCompositor.nativeSetPresentMode(ShortcutPrefs.presentMode(currentApp))

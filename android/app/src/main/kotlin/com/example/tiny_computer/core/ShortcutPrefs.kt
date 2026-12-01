@@ -76,6 +76,14 @@ object ShortcutPrefs {
         val controller: String = DEFAULT,
         /** Id profil kontrol gaya Winlator untuk aplikasi ini; -1 = ikut profil aktif di Pengaturan > Controller. */
         val profile: Int = -1,
+        /** Algoritma upscaler compositor Wayland (indeks seperti Settings > Display > Upscaler); -1 = ikut Settings. */
+        val upscaler: Int = -1,
+        /** Variabel HiDPI khusus aplikasi ini (dipakai saat hidpi = on); kosong = [Cfg.defaultHidpiOpt]. */
+        val hidpiOpt: String = "",
+        /** Variabel Turnip tambahan `KEY=VALUE` untuk aplikasi ini, diekspor setelah variabel Turnip utama (yang terakhir menang). */
+        val turnipOpt: String = "",
+        /** DRI3 khusus aplikasi ini (hanya memilih WSI Vulkan hardware atau software): default (ikut Settings) | on | off */
+        val dri3: String = DEFAULT,
         val hidden: Boolean = false,
     )
 
@@ -104,6 +112,8 @@ object ShortcutPrefs {
                 // pilihan lama "pad = ON" (DroidDeck dipaksa nyala) otomatis menjadi controller = deck
                 controller = o.optString("controller", if (o.optString("pad", DEFAULT) == ON) CONTROLLER_DECK else DEFAULT),
                 profile = o.optInt("profile", -1),
+                upscaler = o.optInt("upscaler", -1), hidpiOpt = o.optString("hidpiOpt"), turnipOpt = o.optString("turnipOpt"),
+                dri3 = o.optString("dri3", DEFAULT),
                 hidden = o.optBoolean("hidden", false),
             )
         }.getOrDefault(Settings())
@@ -121,6 +131,7 @@ object ShortcutPrefs {
                 .put("fps", s.fps).put("presentMode", s.presentMode).put("buffering", s.buffering)
                 .put("compositorMem", s.compositorMem).put("vulkanMem", s.vulkanMem).put("sound", s.sound)
                 .put("controller", s.controller).put("profile", s.profile)
+                .put("upscaler", s.upscaler).put("hidpiOpt", s.hidpiOpt).put("turnipOpt", s.turnipOpt).put("dri3", s.dri3)
                 .put("hidden", s.hidden)
             sp.edit().putString("app.$id", o.toString()).apply()
         }
@@ -172,6 +183,12 @@ object ShortcutPrefs {
     fun presentMode(id: String?): Int = id?.let { get(it).presentMode }?.takeIf { it >= 0 } ?: Cfg.presentMode
     fun swapBuffers(id: String?): Int = id?.let { get(it).buffering }?.takeIf { it >= 0 } ?: Cfg.swapBuffers
     fun compositorMemMb(id: String?): Int = id?.let { get(it).compositorMem }?.takeIf { it >= 0 } ?: Cfg.compositorMemMb
+
+    /** Upscaler compositor Wayland untuk aplikasi ini: pilihan khusus Shortcut (>= 0) atau [Cfg.upscaler]. */
+    fun upscaler(id: String?): Int = id?.let { get(it).upscaler }?.takeIf { it >= 0 } ?: Cfg.upscaler
+
+    /** DRI3 untuk aplikasi ini: pilihan khusus Shortcut atau [Cfg.dri3]. */
+    fun dri3(id: String?): Boolean = id?.let { triState(get(it).dri3) } ?: Cfg.dri3
 
     /** Controller di layar untuk aplikasi ini; null = ikuti pengaturan global. */
     fun padOverlay(id: String?): Boolean? {

@@ -48,6 +48,17 @@ import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Refresh
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.width
+import androidx.compose.material.icons.outlined.DesktopWindows
+import androidx.compose.material.icons.outlined.Memory
+import androidx.compose.material.icons.outlined.MusicNote
+import androidx.compose.material.icons.outlined.PlayArrow
+import androidx.compose.material.icons.outlined.SportsEsports
+import androidx.compose.runtime.CompositionLocalProvider
+import androidx.compose.runtime.key
+import androidx.compose.ui.unit.Density
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
@@ -408,6 +419,21 @@ private const val SCREEN_CUSTOM = "custom"
 private const val PREF_ICON_MODE = "shortcutIconMode"
 
 /**
+ * Kategori dialog pengaturan aplikasi: rel tab di kiri seperti Pengaturan desktop ([LandscapeTabPane]), isi kategori
+ * terpilih di kanan, semuanya tetap di dalam dialog.
+ */
+private enum class ShortcutTab(val title: Int, val icon: ImageVector) {
+    LAUNCH(R.string.tc_sc_group_launch, Icons.Outlined.PlayArrow),
+    DISPLAY(R.string.tc_disp_title, Icons.Outlined.DesktopWindows),
+    GRAPHICS(R.string.tc_set_tab_graphics, Icons.Outlined.Memory),
+    AUDIO(R.string.tc_group_audio, Icons.Outlined.MusicNote),
+    CONTROLLER(R.string.tc_nav_controller, Icons.Outlined.SportsEsports),
+}
+
+/** Nama algoritma upscaler (indeks = Cfg.upscaler), sama dengan Pengaturan > Display. */
+private val UPSCALERS = listOf("None", "Linear", "Nearest", "SGSR", "FSR", "FSR Fit", "Sharpen", "NIS", "SGSR HQ")
+
+/**
  * Pengaturan satu aplikasi (tekan lama). Semua pilihan hanya berlaku untuk aplikasi ini dan
  * disimpan terpisah ([ShortcutPrefs]); pengaturan desktop utama tidak disentuh.
  */
@@ -423,7 +449,7 @@ private fun AppSettingsDialog(app: DesktopApps.App, onRemoved: () -> Unit, onSho
     val on = stringResource(R.string.tc_sc_opt_on)
     val off = stringResource(R.string.tc_sc_opt_off)
     val shape = RoundedCornerShape(20.dp)
-    val maxH = (LocalConfiguration.current.screenHeightDp * 0.9f).dp
+    val cardH = (LocalConfiguration.current.screenHeightDp * 0.92f).dp
     // Isian yang kosong diisi dari berkas .desktop (Name, Exec, awalan env di Exec, Path); bila .desktop tidak memuatnya
     // tetap kosong. Teks isian disimpan di state lokal supaya mengosongkannya tidak langsung terisi lagi; nilai yang
     // sama dengan bawaan .desktop disimpan sebagai kosong (= ikuti .desktop).
@@ -432,292 +458,355 @@ private fun AppSettingsDialog(app: DesktopApps.App, onRemoved: () -> Unit, onSho
     var commandText by remember(app.id) { mutableStateOf(s.command.ifBlank { d.command }) }
     var workText by remember(app.id) { mutableStateOf(s.workDir.ifBlank { d.workDir }) }
     var envText by remember(app.id) { mutableStateOf(s.env.ifBlank { d.env }) }
+    // variabel HiDPI: kosong di penyimpanan = ikut Settings, jadi isian menampilkan nilai Settings sebagai awal
+    var hidpiText by remember(app.id) { mutableStateOf(s.hidpiOpt.ifBlank { Cfg.defaultHidpiOpt }) }
     fun stored(text: String, def: String) = if (text.trim() == def.trim()) "" else text
     // ukuran layar: pratetap atau isian sendiri; dinaikkan ke sini agar Reset ikut mengosongkannya
     var customScreen by remember(app.id) { mutableStateOf(s.screen.isNotEmpty() && s.screen !in SCREEN_PRESETS) }
     var cw by remember(app.id) { mutableStateOf(ShortcutPrefs.parseSize(s.screen)?.first?.toString().orEmpty()) }
     var ch by remember(app.id) { mutableStateOf(ShortcutPrefs.parseSize(s.screen)?.second?.toString().orEmpty()) }
+    var tabIndex by remember(app.id) { mutableIntStateOf(0) }
+    val tab = ShortcutTab.entries[tabIndex.coerceIn(0, ShortcutTab.entries.size - 1)]
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         ImmersiveWindow()
         Box(Modifier.fillMaxSize().clickableNoRipple(onDismiss), contentAlignment = Alignment.Center) {
-            Column(
-                Modifier.widthIn(max = 560.dp).fillMaxWidth(0.92f).heightIn(max = maxH)
+            Row(
+                Modifier.widthIn(max = 900.dp).fillMaxWidth(0.94f).height(cardH)
                     .clip(shape).background(pal.background, shape).border(1.dp, pal.line2, shape)
-                    .clickableNoRipple {}
-                    .verticalScroll(rememberScrollState()).padding(vertical = 8.dp),
+                    .clickableNoRipple {},
             ) {
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), verticalAlignment = Alignment.CenterVertically) {
-                    AppIcon(app, 52.dp, s.name.ifBlank { app.name })
-                    Column(Modifier.weight(1f).padding(start = 14.dp)) {
-                        Text(s.name.ifBlank { app.name }, style = MaterialTheme.typography.titleMedium, color = pal.onBackground, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                        Text(app.exec, style = MaterialTheme.typography.bodySmall, color = pal.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
-                    }
-                }
-                HintText(stringResource(R.string.tc_sc_settings_hint))
-
-                DeckGroup(stringResource(R.string.tc_sc_group_launch)) {
-                    DeckTextRow(stringResource(R.string.tc_sc_name), nameText) { nameText = it; update(s.copy(name = stored(it, d.name))) }
-                    DeckTextRow(
-                        stringResource(R.string.tc_sc_command), commandText, hint = stringResource(R.string.tc_sc_command_hint), multiline = true,
-                    ) { commandText = it; update(s.copy(command = stored(it, d.command))) }
-                    DeckTextRow(stringResource(R.string.tc_sc_args), s.args) { update(s.copy(args = it)) }
-                    DeckTextRow(stringResource(R.string.tc_sc_workdir), workText) { workText = it; update(s.copy(workDir = stored(it, d.workDir))) }
-                    DeckTextRow(stringResource(R.string.tc_sc_env), envText, multiline = true) { envText = it; update(s.copy(env = stored(it, d.env))) }
-                }
-                DeckGroup(stringResource(R.string.tc_sc_group_display)) {
-                    DeckChoiceRow(
-                        stringResource(R.string.tc_sc_gpu), null,
-                        listOf(
-                            ShortcutPrefs.DEFAULT to def,
-                            ShortcutPrefs.GPU_SOFTWARE to stringResource(R.string.tc_sc_gpu_software),
-                            ShortcutPrefs.GPU_TURNIP to stringResource(R.string.tc_sc_gpu_turnip),
-                        ),
-                        s.gpu,
-                    ) { update(s.copy(gpu = it)) }
-                    DeckChoiceRow(
-                        stringResource(R.string.tc_sc_hidpi), null,
-                        listOf(ShortcutPrefs.DEFAULT to def, ShortcutPrefs.ON to on, ShortcutPrefs.OFF to off),
-                        s.hidpi,
-                    ) { update(s.copy(hidpi = it)) }
-                    // ukuran layar: bawaan (ikut Settings), pratetap, atau isian sendiri (lebar x tinggi)
-                    DeckChoiceRow(
-                        stringResource(R.string.tc_sc_screen), stringResource(R.string.tc_sc_screen_note),
-                        listOf(ShortcutPrefs.DEFAULT to def) +
-                            SCREEN_PRESETS.map { it to it.replace('x', '×') } +
-                            (SCREEN_CUSTOM to stringResource(R.string.tc_opt_custom)),
-                        when {
-                            customScreen -> SCREEN_CUSTOM
-                            s.screen.isEmpty() -> ShortcutPrefs.DEFAULT
-                            else -> s.screen
-                        },
-                    ) { pick ->
-                        when (pick) {
-                            ShortcutPrefs.DEFAULT -> { customScreen = false; update(s.copy(screen = "")) }
-                            SCREEN_CUSTOM -> {
-                                customScreen = true
-                                // mulai dari ukuran yang sedang berlaku supaya isiannya tidak kosong
-                                if (ShortcutPrefs.parseSize(s.screen) == null) {
-                                    val (dw, dh) = Launcher.displaySize(ctx)
-                                    cw = dw.toString(); ch = dh.toString()
-                                    update(s.copy(screen = "${dw}x$dh"))
-                                }
-                            }
-                            else -> { customScreen = false; update(s.copy(screen = pick)) }
+                // ---- rel kiri: aplikasi, kategori, Reset dan Tutup
+                Column(Modifier.width(landscapeRailWidth()).fillMaxHeight().padding(10.dp)) {
+                    Row(Modifier.fillMaxWidth().padding(horizontal = 4.dp, vertical = 6.dp), verticalAlignment = Alignment.CenterVertically) {
+                        AppIcon(app, 40.dp, s.name.ifBlank { app.name })
+                        Column(Modifier.weight(1f).padding(start = 10.dp)) {
+                            Text(s.name.ifBlank { app.name }, style = MaterialTheme.typography.titleSmall, color = pal.onBackground, maxLines = 2, overflow = TextOverflow.Ellipsis)
+                            Text(app.exec, style = MaterialTheme.typography.labelSmall, color = pal.onSurfaceVariant, maxLines = 1, overflow = TextOverflow.Ellipsis)
                         }
                     }
-                    if (customScreen) {
-                        fun commit() {
-                            val w = cw.toIntOrNull()
-                            val h = ch.toIntOrNull()
-                            if (w != null && h != null) {
-                                ShortcutPrefs.parseSize("${w}x$h")?.let { (nw, nh) -> update(s.copy(screen = "${nw}x$nh")) }
-                            }
+                    Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 4.dp)) {
+                        ShortcutTab.entries.forEach { t ->
+                            RailTabItem(RailTab(t.ordinal, stringResource(t.title), t.icon), t == tab) { tabIndex = t.ordinal }
                         }
-                        DeckTextRow(stringResource(R.string.tc_ui_width), cw, number = true) { cw = it; commit() }
-                        DeckTextRow(stringResource(R.string.tc_ui_height), ch, number = true) { ch = it; commit() }
                     }
-                    // Controller layar khusus aplikasi ini: DroidDeck ATAU Winlator style (tidak pernah keduanya) atau tidak ada
-                    DeckChoiceRow(
-                        stringResource(R.string.tc_sc_controller_mode), null,
-                        listOf(
-                            ShortcutPrefs.DEFAULT to def,
-                            ShortcutPrefs.CONTROLLER_DECK to stringResource(R.string.tc_sc_controller_deck),
-                            ShortcutPrefs.CONTROLLER_WINLATOR to stringResource(R.string.tc_sc_controller_winlator),
-                            ShortcutPrefs.CONTROLLER_NONE to stringResource(R.string.tc_sc_controller_none),
-                        ),
-                        s.controller,
-                    ) { update(s.copy(controller = it, pad = ShortcutPrefs.DEFAULT)) }
-                    // Winlator style dipilih: pilihan profil kontrol muncul di bawahnya
-                    if (s.controller == ShortcutPrefs.CONTROLLER_WINLATOR) {
-                        val profiles = remember { ProfileStore.profiles(ctx) }
-                        DeckChoiceRow(
-                            stringResource(R.string.wl_profile), null,
-                            listOf(-1 to stringResource(R.string.tc_sc_profile_follow)) + profiles.map { it.id to it.name },
-                            s.profile,
-                        ) { update(s.copy(profile = it)) }
-                    }
-                    DeckToggleRow(stringResource(R.string.tc_sc_hide), null, s.hidden) { update(s.copy(hidden = it)) }
-                }
-                // Pengaturan desktop khusus aplikasi ini: tidak perlu bolak-balik ke Settings desktop kontainer utama.
-                // Berlaku saat aplikasi ini memulai sesi baru; "Default" mengikuti Settings.
-                DeckGroup(stringResource(R.string.tc_sc_group_desktop), help = stringResource(R.string.tc_sc_desktop_note)) {
-                    DeckChoiceRow(
-                        stringResource(R.string.tc_ui_display_server), null,
-                        listOf(
-                            ShortcutPrefs.DEFAULT to def,
-                            ShortcutPrefs.DISPLAY_XWAYLAND to stringResource(R.string.tc_ui_display_xwayland),
-                            ShortcutPrefs.DISPLAY_WAYLAND to stringResource(R.string.tc_ui_display_wayland),
-                            ShortcutPrefs.DISPLAY_XPP to stringResource(R.string.tc_ui_display_xpp),
-                        ),
-                        s.display,
-                    ) { update(s.copy(display = it)) }
-                    if (ShortcutPrefs.displayServer(app.id) == Cfg.DISPLAY_XPP) {
-                        DeckChoiceRow(
-                            stringResource(R.string.tc_ui_xpp_backend), null,
-                            listOf(
-                                ShortcutPrefs.DEFAULT to def, "vulkan" to "Vulkan", "egl" to "EGL (OpenGL ES)",
-                                "displayx" to "DisplayX (SurfaceControl)", "old" to "Old Display (EGL)",
-                            ),
-                            s.xppBackend,
-                        ) { update(s.copy(xppBackend = it)) }
-                        if (ShortcutPrefs.xppBackend(app.id) == Cfg.XPP_DISPLAYX) {
-                            // DisplayX+ per Shortcut: menyalakan soket bypass X11 di server X++ (sesi dimulai ulang bila berubah)
-                            DeckChoiceRow(
-                                stringResource(R.string.tc_ui_xpp_displayx_plus), null,
-                                listOf(ShortcutPrefs.DEFAULT to def, ShortcutPrefs.ON to on, ShortcutPrefs.OFF to off),
-                                s.displayXPlus,
-                            ) { update(s.copy(displayXPlus = it)) }
+                    Column(Modifier.fillMaxWidth().padding(top = 6.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+                        DeckButton(stringResource(R.string.tc_sc_reset), Modifier.fillMaxWidth(), primary = false) {
+                            ShortcutPrefs.reset(app.id)
+                            s = ShortcutPrefs.Settings()
+                            nameText = d.name; commandText = d.command; workText = d.workDir; envText = d.env
+                            hidpiText = Cfg.defaultHidpiOpt
+                            customScreen = false; cw = ""; ch = ""
                         }
-                        // urutan warna swapchain Vulkan: berlaku di semua mode X++ (default = ikut pengaturan Desktop)
-                        DeckChoiceRow(
-                            stringResource(R.string.tc_ui_xpp_surface_format), null,
-                            listOf(ShortcutPrefs.DEFAULT to def, "rgba" to "RGBA", "bgra" to "BGRA"),
-                            s.surfaceFormat,
-                        ) { update(s.copy(surfaceFormat = it)) }
-                        DeckChoiceRow(
-                            stringResource(R.string.tc_ui_xpp_qt_gpu), null,
-                            listOf(ShortcutPrefs.DEFAULT to def, ShortcutPrefs.ON to on, ShortcutPrefs.OFF to off),
-                            s.qtGpu,
-                        ) { update(s.copy(qtGpu = it)) }
-                    }
-                    DeckChoiceRow(
-                        stringResource(R.string.tc_ui_shortcut_desktop), null,
-                        listOf(ShortcutPrefs.DEFAULT to def, ShortcutPrefs.ON to on, ShortcutPrefs.OFF to off),
-                        s.desktopMode,
-                    ) { update(s.copy(desktopMode = it)) }
-                    if (ShortcutPrefs.desktopMode(app.id)) {
-                        DeckChoiceRow(
-                            stringResource(R.string.tc_ui_xfce_compositor), null,
-                            listOf(ShortcutPrefs.DEFAULT to def, ShortcutPrefs.ON to on, ShortcutPrefs.OFF to off),
-                            s.compositor,
-                        ) { update(s.copy(compositor = it)) }
+                        DeckButton(stringResource(R.string.tc_close), Modifier.fillMaxWidth(), onClick = onDismiss)
                     }
                 }
-                // FPS, present mode, buffering, dan batas memori khusus aplikasi ini (compositor Wayland dan server X++).
-                // "Default" mengikuti Settings > Display dan Batas memori.
-                DeckGroup(stringResource(R.string.tc_sc_group_perf)) {
-                    val isXpp = ShortcutPrefs.displayServer(app.id) == Cfg.DISPLAY_XPP
-                    val fpsOpts = (listOf(0, 30, 45, 60, 90, 120, 144) + listOfNotNull(s.fps.takeIf { it >= 0 })).distinct().sorted()
-                    DeckChoiceRow(
-                        stringResource(R.string.tc_disp_fps), null,
-                        listOf(-1 to def) + fpsOpts.map { it to (if (it == 0) stringResource(R.string.tc_opt_panel_rate) else "$it FPS") },
-                        s.fps,
-                    ) { update(s.copy(fps = it)) }
-                    DeckChoiceRow(
-                        stringResource(R.string.tc_disp_vsync), stringResource(R.string.tc_disp_vsync_hint),
-                        listOf(
-                            -1 to def,
-                            0 to stringResource(R.string.tc_vsync_auto),
-                            1 to stringResource(R.string.tc_vsync_fifo),
-                            2 to stringResource(R.string.tc_vsync_fifo_relaxed),
-                            3 to stringResource(R.string.tc_vsync_mailbox),
-                            4 to stringResource(R.string.tc_vsync_immediate),
-                        ),
-                        s.presentMode,
-                    ) { update(s.copy(presentMode = it)) }
-                    @Composable
-                    fun memLabel(mb: Int): String = when {
-                        mb <= 0 -> stringResource(R.string.tc_mem_unlimited)
-                        mb < 1024 -> stringResource(R.string.tc_mem_mb, mb)
-                        else -> stringResource(R.string.tc_mem_gb, mb / 1024)
-                    }
-                    // buffering swapchain dan memori compositor: compositor Wayland (Xwayland/Wayland) dan X++ backend Vulkan
-                    if (!isXpp || ShortcutPrefs.xppBackend(app.id) == Cfg.XPP_VULKAN) {
-                        DeckChoiceRow(
-                            stringResource(R.string.tc_disp_buffering), stringResource(R.string.tc_disp_buffering_hint),
-                            listOf(
-                                -1 to def,
-                                0 to stringResource(R.string.tc_vsync_auto),
-                                2 to stringResource(R.string.tc_buffering_double),
-                                3 to stringResource(R.string.tc_buffering_triple),
-                                4 to stringResource(R.string.tc_buffering_quad),
-                            ),
-                            s.buffering,
-                        ) { update(s.copy(buffering = it)) }
-                        DeckChoiceRow(
-                            stringResource(R.string.tc_mem_compositor), stringResource(R.string.tc_mem_compositor_hint),
-                            listOf(-1 to def) + VkMemLimit.STEPS.map { it to memLabel(it) },
-                            s.compositorMem,
-                        ) { update(s.copy(compositorMem = it)) }
-                    }
-                    DeckChoiceRow(
-                        stringResource(R.string.tc_mem_vulkan), stringResource(R.string.tc_mem_vulkan_hint),
-                        listOf(-1 to def) + VkMemLimit.STEPS.map { it to memLabel(it) },
-                        s.vulkanMem,
-                    ) { update(s.copy(vulkanMem = it)) }
-                }
-                // Sound mode khusus aplikasi ini: tidak mengubah mode audio global dan aplikasi lain.
-                DeckGroup(stringResource(R.string.tc_group_audio), help = stringResource(R.string.tc_sc_sound_hint)) {
-                    DeckChoiceRow(
-                        stringResource(R.string.tc_sc_sound_mode), null,
-                        listOf(
-                            ShortcutPrefs.DEFAULT to def,
-                            ShortcutPrefs.SOUND_PULSE to stringResource(R.string.tc_sc_sound_pulse),
-                            ShortcutPrefs.SOUND_ALSA to stringResource(R.string.tc_sc_sound_alsa),
-                        ),
-                        s.sound,
-                    ) { update(s.copy(sound = it)) }
-                }
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 10.dp), horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    DeckButton(stringResource(R.string.tc_sc_reset), Modifier.weight(1f), primary = false) {
-                        ShortcutPrefs.reset(app.id)
-                        s = ShortcutPrefs.Settings()
-                        nameText = d.name; commandText = d.command; workText = d.workDir; envText = d.env
-                        customScreen = false; cw = ""; ch = ""
-                    }
-                    DeckButton(stringResource(R.string.tc_close), Modifier.weight(1f), onClick = onDismiss)
-                }
-                // .exe / AppImage buatan pengguna dihapus beserta berkasnya; aplikasi Linux lain: hanya entri .desktop-nya
-                // yang dihapus (setelah konfirmasi), programnya tetap terpasang
-                val userMade = ExeShortcuts.isExeShortcut(app.id) || AppImageInstaller.isAppImageShortcut(app.id)
-                Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 2.dp)) {
-                    DeckButton(stringResource(R.string.tc_sc_remove), Modifier.weight(1f), primary = false) {
-                        if (!userMade) {
-                            confirmRemove = true
-                        } else {
-                            if (AppImageInstaller.isAppImageShortcut(app.id)) {
-                                // uninstall AppImage = kebalikan pasang: skrip dijalankan di terminal kontainer
-                                // (langkahnya terlihat di tab Terminal); tanpa sistem terpasang, hapus langsung
-                                val id = app.id
-                                if (AppImageInstaller.prepareRemove(id)) {
-                                    val command = AppImageInstaller.terminalRemoveCommand(id)
-                                    AppImageInstaller.watchRemove(id)
-                                    if (Startup.phase == Startup.Phase.DONE && Launcher.isStarted) {
-                                        Launcher.runInTerminal(ctx, command)
-                                        onShowTerminal()
-                                    } else {
-                                        Startup.beginForTerminal(ctx, command)
+                Box(Modifier.width(1.dp).fillMaxHeight().background(pal.line))
+                // ---- isi kategori terpilih; key(tab): tiap kategori mulai dari atas dengan state gulir baru
+                key(tab) {
+                    Column(Modifier.weight(1f).fillMaxHeight().verticalScroll(rememberScrollState()).padding(bottom = 16.dp)) {
+                        // teks isi sedikit diperkecil seperti panel kanan Pengaturan: panel dialog lebih sempit dari satu layar
+                        val dens = LocalDensity.current
+                        CompositionLocalProvider(LocalDensity provides Density(dens.density, dens.fontScale * 0.85f)) {
+                            when (tab) {
+                                ShortcutTab.LAUNCH -> {
+                                    HintText(stringResource(R.string.tc_sc_settings_hint))
+                                    DeckGroup(stringResource(R.string.tc_sc_group_launch)) {
+                                        DeckTextRow(stringResource(R.string.tc_sc_name), nameText) { nameText = it; update(s.copy(name = stored(it, d.name))) }
+                                        DeckTextRow(
+                                            stringResource(R.string.tc_sc_command), commandText, hint = stringResource(R.string.tc_sc_command_hint), multiline = true,
+                                        ) { commandText = it; update(s.copy(command = stored(it, d.command))) }
+                                        DeckTextRow(stringResource(R.string.tc_sc_args), s.args) { update(s.copy(args = it)) }
+                                        DeckTextRow(stringResource(R.string.tc_sc_workdir), workText) { workText = it; update(s.copy(workDir = stored(it, d.workDir))) }
+                                        DeckTextRow(stringResource(R.string.tc_sc_env), envText, multiline = true) { envText = it; update(s.copy(env = stored(it, d.env))) }
+                                        DeckToggleRow(stringResource(R.string.tc_sc_hide), null, s.hidden) { update(s.copy(hidden = it)) }
                                     }
-                                    Toast.makeText(ctx, ctx.getString(R.string.tc_sc_ai_removing, app.name), Toast.LENGTH_LONG).show()
-                                } else {
-                                    AppImageInstaller.remove(id)
+                                    // .exe / AppImage buatan pengguna dihapus beserta berkasnya; aplikasi Linux lain: hanya entri .desktop-nya
+                                    // yang dihapus (setelah konfirmasi), programnya tetap terpasang
+                                    val userMade = ExeShortcuts.isExeShortcut(app.id) || AppImageInstaller.isAppImageShortcut(app.id)
+                                    Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 12.dp)) {
+                                        DeckButton(stringResource(R.string.tc_sc_remove), Modifier.weight(1f), primary = false) {
+                                            if (!userMade) {
+                                                confirmRemove = true
+                                            } else {
+                                                if (AppImageInstaller.isAppImageShortcut(app.id)) {
+                                                    // uninstall AppImage = kebalikan pasang: skrip dijalankan di terminal kontainer
+                                                    // (langkahnya terlihat di tab Terminal); tanpa sistem terpasang, hapus langsung
+                                                    val id = app.id
+                                                    if (AppImageInstaller.prepareRemove(id)) {
+                                                        val command = AppImageInstaller.terminalRemoveCommand(id)
+                                                        AppImageInstaller.watchRemove(id)
+                                                        if (Startup.phase == Startup.Phase.DONE && Launcher.isStarted) {
+                                                            Launcher.runInTerminal(ctx, command)
+                                                            onShowTerminal()
+                                                        } else {
+                                                            Startup.beginForTerminal(ctx, command)
+                                                        }
+                                                        Toast.makeText(ctx, ctx.getString(R.string.tc_sc_ai_removing, app.name), Toast.LENGTH_LONG).show()
+                                                    } else {
+                                                        AppImageInstaller.remove(id)
+                                                    }
+                                                } else {
+                                                    ExeShortcuts.remove(app.id)
+                                                }
+                                                onRemoved()
+                                            }
+                                        }
+                                    }
                                 }
-                            } else {
-                                ExeShortcuts.remove(app.id)
+                                ShortcutTab.DISPLAY -> {
+                                    val isXpp = ShortcutPrefs.displayServer(app.id) == Cfg.DISPLAY_XPP
+                                    DeckGroup(stringResource(R.string.tc_disp_title)) {
+                                        DeckChoiceRow(
+                                            stringResource(R.string.tc_sc_hidpi), null,
+                                            listOf(ShortcutPrefs.DEFAULT to def, ShortcutPrefs.ON to on, ShortcutPrefs.OFF to off),
+                                            s.hidpi,
+                                        ) { update(s.copy(hidpi = it)) }
+                                        // variabel HiDPI khusus aplikasi ini: hanya bermakna saat HiDPI dinyalakan
+                                        if (s.hidpi == ShortcutPrefs.ON) {
+                                            DeckTextRow(stringResource(R.string.tc_ui_hidpi_env_var), hidpiText) {
+                                                hidpiText = it; update(s.copy(hidpiOpt = stored(it, Cfg.defaultHidpiOpt)))
+                                            }
+                                        }
+                                        // ukuran layar: bawaan (ikut Settings), pratetap, atau isian sendiri (lebar x tinggi)
+                                        DeckChoiceRow(
+                                            stringResource(R.string.tc_sc_screen), stringResource(R.string.tc_sc_screen_note),
+                                            listOf(ShortcutPrefs.DEFAULT to def) +
+                                                SCREEN_PRESETS.map { it to it.replace('x', '×') } +
+                                                (SCREEN_CUSTOM to stringResource(R.string.tc_opt_custom)),
+                                            when {
+                                                customScreen -> SCREEN_CUSTOM
+                                                s.screen.isEmpty() -> ShortcutPrefs.DEFAULT
+                                                else -> s.screen
+                                            },
+                                        ) { pick ->
+                                            when (pick) {
+                                                ShortcutPrefs.DEFAULT -> { customScreen = false; update(s.copy(screen = "")) }
+                                                SCREEN_CUSTOM -> {
+                                                    customScreen = true
+                                                    // mulai dari ukuran yang sedang berlaku supaya isiannya tidak kosong
+                                                    if (ShortcutPrefs.parseSize(s.screen) == null) {
+                                                        val (dw, dh) = Launcher.displaySize(ctx)
+                                                        cw = dw.toString(); ch = dh.toString()
+                                                        update(s.copy(screen = "${dw}x$dh"))
+                                                    }
+                                                }
+                                                else -> { customScreen = false; update(s.copy(screen = pick)) }
+                                            }
+                                        }
+                                        if (customScreen) {
+                                            fun commit() {
+                                                val w = cw.toIntOrNull()
+                                                val h = ch.toIntOrNull()
+                                                if (w != null && h != null) {
+                                                    ShortcutPrefs.parseSize("${w}x$h")?.let { (nw, nh) -> update(s.copy(screen = "${nw}x$nh")) }
+                                                }
+                                            }
+                                            DeckTextRow(stringResource(R.string.tc_ui_width), cw, number = true) { cw = it; commit() }
+                                            DeckTextRow(stringResource(R.string.tc_ui_height), ch, number = true) { ch = it; commit() }
+                                        }
+                                        // FPS, present mode, buffering, dan upscaler khusus aplikasi ini (compositor Wayland dan server X++).
+                                        // "Default" mengikuti Settings > Display.
+                                        val fpsOpts = (listOf(0, 30, 45, 60, 90, 120, 144) + listOfNotNull(s.fps.takeIf { it >= 0 })).distinct().sorted()
+                                        DeckChoiceRow(
+                                            stringResource(R.string.tc_disp_fps), null,
+                                            listOf(-1 to def) + fpsOpts.map { it to (if (it == 0) stringResource(R.string.tc_opt_panel_rate) else "$it FPS") },
+                                            s.fps,
+                                        ) { update(s.copy(fps = it)) }
+                                        DeckChoiceRow(
+                                            stringResource(R.string.tc_disp_vsync), stringResource(R.string.tc_disp_vsync_hint),
+                                            listOf(
+                                                -1 to def,
+                                                0 to stringResource(R.string.tc_vsync_auto),
+                                                1 to stringResource(R.string.tc_vsync_fifo),
+                                                2 to stringResource(R.string.tc_vsync_fifo_relaxed),
+                                                3 to stringResource(R.string.tc_vsync_mailbox),
+                                                4 to stringResource(R.string.tc_vsync_immediate),
+                                            ),
+                                            s.presentMode,
+                                        ) { update(s.copy(presentMode = it)) }
+                                        // buffering swapchain: compositor Wayland (Xwayland/Wayland) dan X++ backend Vulkan
+                                        if (!isXpp || ShortcutPrefs.xppBackend(app.id) == Cfg.XPP_VULKAN) {
+                                            DeckChoiceRow(
+                                                stringResource(R.string.tc_disp_buffering), stringResource(R.string.tc_disp_buffering_hint),
+                                                listOf(
+                                                    -1 to def,
+                                                    0 to stringResource(R.string.tc_vsync_auto),
+                                                    2 to stringResource(R.string.tc_buffering_double),
+                                                    3 to stringResource(R.string.tc_buffering_triple),
+                                                    4 to stringResource(R.string.tc_buffering_quad),
+                                                ),
+                                                s.buffering,
+                                            ) { update(s.copy(buffering = it)) }
+                                        }
+                                        // upscaler compositor Wayland (X++ tidak memakainya)
+                                        if (!isXpp) {
+                                            DeckChoiceRow(
+                                                stringResource(R.string.tc_disp_upscaler), stringResource(R.string.tc_sc_upscaler_hint),
+                                                listOf(-1 to def) + UPSCALERS.mapIndexed { i, n -> i to n },
+                                                s.upscaler,
+                                            ) { update(s.copy(upscaler = it)) }
+                                        }
+                                    }
+                                    // batas memori Vulkan khusus aplikasi ini; "Default" mengikuti Settings > Batas memori
+                                    DeckGroup(stringResource(R.string.tc_mem_title), help = stringResource(R.string.tc_mem_help)) {
+                                        @Composable
+                                        fun memLabel(mb: Int): String = when {
+                                            mb <= 0 -> stringResource(R.string.tc_mem_unlimited)
+                                            mb < 1024 -> stringResource(R.string.tc_mem_mb, mb)
+                                            else -> stringResource(R.string.tc_mem_gb, mb / 1024)
+                                        }
+                                        if (!isXpp || ShortcutPrefs.xppBackend(app.id) == Cfg.XPP_VULKAN) {
+                                            DeckChoiceRow(
+                                                stringResource(R.string.tc_mem_compositor), stringResource(R.string.tc_mem_compositor_hint),
+                                                listOf(-1 to def) + VkMemLimit.STEPS.map { it to memLabel(it) },
+                                                s.compositorMem,
+                                            ) { update(s.copy(compositorMem = it)) }
+                                        }
+                                        DeckChoiceRow(
+                                            stringResource(R.string.tc_mem_vulkan), stringResource(R.string.tc_mem_vulkan_hint),
+                                            listOf(-1 to def) + VkMemLimit.STEPS.map { it to memLabel(it) },
+                                            s.vulkanMem,
+                                        ) { update(s.copy(vulkanMem = it)) }
+                                    }
+                                }
+                                ShortcutTab.GRAPHICS -> {
+                                    // Turnip dipakai aplikasi ini: dipilih khusus, atau GPU "Default" dan Turnip global menyala
+                                    val turnipUsed = s.gpu == ShortcutPrefs.GPU_TURNIP || (s.gpu == ShortcutPrefs.DEFAULT && Cfg.turnip)
+                                    DeckGroup(stringResource(R.string.tc_ui_graphics_acceleration)) {
+                                        DeckChoiceRow(
+                                            stringResource(R.string.tc_sc_gpu), null,
+                                            listOf(
+                                                ShortcutPrefs.DEFAULT to def,
+                                                ShortcutPrefs.GPU_SOFTWARE to stringResource(R.string.tc_sc_gpu_software),
+                                                ShortcutPrefs.GPU_TURNIP to stringResource(R.string.tc_sc_gpu_turnip),
+                                            ),
+                                            s.gpu,
+                                        ) { update(s.copy(gpu = it)) }
+                                        if (turnipUsed) {
+                                            DeckTextRow(
+                                                stringResource(R.string.tc_ui_turnip_env_var), s.turnipOpt,
+                                                hint = stringResource(R.string.tc_sc_turnip_env_hint), multiline = true,
+                                            ) { update(s.copy(turnipOpt = it)) }
+                                            DeckChoiceRow(
+                                                stringResource(R.string.tc_ui_enable_d_r_i3), stringResource(R.string.tc_sc_dri3_hint),
+                                                listOf(ShortcutPrefs.DEFAULT to def, ShortcutPrefs.ON to on, ShortcutPrefs.OFF to off),
+                                                s.dri3,
+                                            ) { update(s.copy(dri3 = it)) }
+                                        }
+                                    }
+                                    // Pengaturan desktop khusus aplikasi ini: tidak perlu bolak-balik ke Settings desktop kontainer utama.
+                                    // Berlaku saat aplikasi ini memulai sesi baru; "Default" mengikuti Settings.
+                                    DeckGroup(stringResource(R.string.tc_sc_group_desktop), help = stringResource(R.string.tc_sc_desktop_note)) {
+                                        DeckChoiceRow(
+                                            stringResource(R.string.tc_ui_display_server), null,
+                                            listOf(
+                                                ShortcutPrefs.DEFAULT to def,
+                                                ShortcutPrefs.DISPLAY_XWAYLAND to stringResource(R.string.tc_ui_display_xwayland),
+                                                ShortcutPrefs.DISPLAY_WAYLAND to stringResource(R.string.tc_ui_display_wayland),
+                                                ShortcutPrefs.DISPLAY_XPP to stringResource(R.string.tc_ui_display_xpp),
+                                            ),
+                                            s.display,
+                                        ) { update(s.copy(display = it)) }
+                                        if (ShortcutPrefs.displayServer(app.id) == Cfg.DISPLAY_XPP) {
+                                            DeckChoiceRow(
+                                                stringResource(R.string.tc_ui_xpp_backend), null,
+                                                listOf(
+                                                    ShortcutPrefs.DEFAULT to def, "vulkan" to "Vulkan", "egl" to "EGL (OpenGL ES)",
+                                                    "displayx" to "DisplayX (SurfaceControl)", "old" to "Old Display (EGL)",
+                                                ),
+                                                s.xppBackend,
+                                            ) { update(s.copy(xppBackend = it)) }
+                                            if (ShortcutPrefs.xppBackend(app.id) == Cfg.XPP_DISPLAYX) {
+                                                // DisplayX+ per Shortcut: menyalakan soket bypass X11 di server X++ (sesi dimulai ulang bila berubah)
+                                                DeckChoiceRow(
+                                                    stringResource(R.string.tc_ui_xpp_displayx_plus), null,
+                                                    listOf(ShortcutPrefs.DEFAULT to def, ShortcutPrefs.ON to on, ShortcutPrefs.OFF to off),
+                                                    s.displayXPlus,
+                                                ) { update(s.copy(displayXPlus = it)) }
+                                            }
+                                            // urutan warna swapchain Vulkan: berlaku di semua mode X++ (default = ikut pengaturan Desktop)
+                                            DeckChoiceRow(
+                                                stringResource(R.string.tc_ui_xpp_surface_format), null,
+                                                listOf(ShortcutPrefs.DEFAULT to def, "rgba" to "RGBA", "bgra" to "BGRA"),
+                                                s.surfaceFormat,
+                                            ) { update(s.copy(surfaceFormat = it)) }
+                                            DeckChoiceRow(
+                                                stringResource(R.string.tc_ui_xpp_qt_gpu), null,
+                                                listOf(ShortcutPrefs.DEFAULT to def, ShortcutPrefs.ON to on, ShortcutPrefs.OFF to off),
+                                                s.qtGpu,
+                                            ) { update(s.copy(qtGpu = it)) }
+                                        }
+                                        DeckChoiceRow(
+                                            stringResource(R.string.tc_ui_shortcut_desktop), null,
+                                            listOf(ShortcutPrefs.DEFAULT to def, ShortcutPrefs.ON to on, ShortcutPrefs.OFF to off),
+                                            s.desktopMode,
+                                        ) { update(s.copy(desktopMode = it)) }
+                                        if (ShortcutPrefs.desktopMode(app.id)) {
+                                            DeckChoiceRow(
+                                                stringResource(R.string.tc_ui_xfce_compositor), null,
+                                                listOf(ShortcutPrefs.DEFAULT to def, ShortcutPrefs.ON to on, ShortcutPrefs.OFF to off),
+                                                s.compositor,
+                                            ) { update(s.copy(compositor = it)) }
+                                        }
+                                    }
+                                }
+                                // Sound mode khusus aplikasi ini: tidak mengubah mode audio global dan aplikasi lain.
+                                ShortcutTab.AUDIO -> DeckGroup(stringResource(R.string.tc_group_audio), help = stringResource(R.string.tc_sc_sound_hint)) {
+                                    DeckChoiceRow(
+                                        stringResource(R.string.tc_sc_sound_mode), null,
+                                        listOf(
+                                            ShortcutPrefs.DEFAULT to def,
+                                            ShortcutPrefs.SOUND_PULSE to stringResource(R.string.tc_sc_sound_pulse),
+                                            ShortcutPrefs.SOUND_ALSA to stringResource(R.string.tc_sc_sound_alsa),
+                                        ),
+                                        s.sound,
+                                    ) { update(s.copy(sound = it)) }
+                                }
+                                // Controller layar khusus aplikasi ini: DroidDeck ATAU Winlator style (tidak pernah keduanya) atau tidak ada
+                                ShortcutTab.CONTROLLER -> DeckGroup(stringResource(R.string.tc_nav_controller)) {
+                                    DeckChoiceRow(
+                                        stringResource(R.string.tc_sc_controller_mode), null,
+                                        listOf(
+                                            ShortcutPrefs.DEFAULT to def,
+                                            ShortcutPrefs.CONTROLLER_DECK to stringResource(R.string.tc_sc_controller_deck),
+                                            ShortcutPrefs.CONTROLLER_WINLATOR to stringResource(R.string.tc_sc_controller_winlator),
+                                            ShortcutPrefs.CONTROLLER_NONE to stringResource(R.string.tc_sc_controller_none),
+                                        ),
+                                        s.controller,
+                                    ) { update(s.copy(controller = it, pad = ShortcutPrefs.DEFAULT)) }
+                                    // Winlator style dipilih: pilihan profil kontrol muncul di bawahnya
+                                    if (s.controller == ShortcutPrefs.CONTROLLER_WINLATOR) {
+                                        val profiles = remember { ProfileStore.profiles(ctx) }
+                                        DeckChoiceRow(
+                                            stringResource(R.string.wl_profile), null,
+                                            listOf(-1 to stringResource(R.string.tc_sc_profile_follow)) + profiles.map { it.id to it.name },
+                                            s.profile,
+                                        ) { update(s.copy(profile = it)) }
+                                    }
+                                }
                             }
-                            onRemoved()
                         }
                     }
                 }
-                if (confirmRemove) {
-                    AlertDialog(
-                        onDismissRequest = { confirmRemove = false },
-                        title = { ImmersiveWindow(); Text(stringResource(R.string.tc_sc_remove_confirm_title)) },
-                        text = { Text(stringResource(R.string.tc_sc_remove_confirm_body, app.id)) },
-                        confirmButton = {
-                            TextButton(onClick = {
-                                confirmRemove = false
-                                val ok = DesktopApps.removeShortcut(app.id)
-                                Toast.makeText(
-                                    ctx, ctx.getString(if (ok) R.string.tc_sc_removed else R.string.tc_sc_remove_failed, app.name), Toast.LENGTH_LONG,
-                                ).show()
-                                onRemoved()
-                            }) { Text(stringResource(R.string.tc_sc_remove_confirm)) }
-                        },
-                        dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text(stringResource(R.string.tc_ui_cancel)) } },
-                    )
-                }
+            }
+            if (confirmRemove) {
+                AlertDialog(
+                    onDismissRequest = { confirmRemove = false },
+                    title = { ImmersiveWindow(); Text(stringResource(R.string.tc_sc_remove_confirm_title)) },
+                    text = { Text(stringResource(R.string.tc_sc_remove_confirm_body, app.id)) },
+                    confirmButton = {
+                        TextButton(onClick = {
+                            confirmRemove = false
+                            val ok = DesktopApps.removeShortcut(app.id)
+                            Toast.makeText(
+                                ctx, ctx.getString(if (ok) R.string.tc_sc_removed else R.string.tc_sc_remove_failed, app.name), Toast.LENGTH_LONG,
+                            ).show()
+                            onRemoved()
+                        }) { Text(stringResource(R.string.tc_sc_remove_confirm)) }
+                    },
+                    dismissButton = { TextButton(onClick = { confirmRemove = false }) { Text(stringResource(R.string.tc_ui_cancel)) } },
+                )
             }
         }
     }

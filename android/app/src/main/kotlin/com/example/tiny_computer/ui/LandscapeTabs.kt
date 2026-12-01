@@ -172,7 +172,7 @@ fun LandscapeTabPane(
 
 /** Satu baris rel kategori (ikon, nama, panah) bergaya LandscapeSectionRow Winlator. */
 @Composable
-private fun RailTabItem(tab: RailTab, selected: Boolean, onClick: () -> Unit) {
+internal fun RailTabItem(tab: RailTab, selected: Boolean, onClick: () -> Unit) {
     val colors = MaterialTheme.colorScheme
     val shape = RoundedCornerShape(11.dp)
     Row(

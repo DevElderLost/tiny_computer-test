@@ -385,6 +385,9 @@
     <string name="tc_sc_settings_hint">These settings only apply to this app. The main desktop settings are not changed.</string>
     <string name="tc_sc_group_launch">Launch</string>
     <string name="tc_sc_group_display">Graphics and input</string>
+    <string name="tc_sc_upscaler_hint">Applies to the Xwayland/Wayland compositor when this app starts. Default follows Settings.</string>
+    <string name="tc_sc_turnip_env_hint">Extra Turnip variables for this app (KEY=VALUE separated by spaces), added after the main Turnip variables so they win.</string>
+    <string name="tc_sc_dri3_hint">Only changes how this app\'s Vulkan presents (hardware or software WSI). The X server itself keeps following Settings.</string>
     <string name="tc_sc_name">Display name</string>
     <string name="tc_sc_command">Launch command</string>
     <string name="tc_sc_command_hint">The command this app runs, read from the Exec line of its .desktop file (the Wine command for .exe shortcuts). Edit it to run something else; clear it to go back to the .desktop value. Empty fields in this section are filled from the .desktop file when it has them. Extra launch arguments are added after this command.</string>

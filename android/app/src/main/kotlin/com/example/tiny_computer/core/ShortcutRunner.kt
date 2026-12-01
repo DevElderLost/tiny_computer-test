@@ -562,9 +562,11 @@ fi
                 // LIBGL_KOPPER_DRI2 selalu: EGL di atas X11 butuh ini agar tidak jatuh ke llvmpipe saat DRI3Open ditolak
                 sb.append("export LIBGL_KOPPER_DRI2=true\n")
                 // X++ tidak punya DRI3 yang bisa dipakai Mesa biasa: WSI software (GPU merender, PutImage menampilkan)
-                if (!Cfg.dri3 || xpp) sb.append("export MESA_VK_WSI_DEBUG=sw\n")
+                if (!ShortcutPrefs.dri3(id) || xpp) sb.append("export MESA_VK_WSI_DEBUG=sw\n")
             }
         }
+        // variabel Turnip tambahan khusus aplikasi ini, setelah yang utama supaya menimpanya
+        if (turnipOn && s.turnipOpt.isNotBlank()) for ((k, v) in pairs(s.turnipOpt)) sb.append("export $k=${q(v)}\n")
         sb.append(soundEnv(s.sound))
         // Batas memori Vulkan khusus aplikasi ini (lapisan VK_LAYER_TINY_memlimit): menimpa Pengaturan > Batas memori. Tanpa pilihan
         // khusus (-1) env dari pengaturan utama dibiarkan; 0 = tanpa batas (lapisan meneruskan semuanya bila batas 0).
@@ -595,7 +597,7 @@ fi
         }
         // HiDPI khusus aplikasi ini
         when (s.hidpi) {
-            ShortcutPrefs.ON -> for ((k, v) in pairs(Cfg.defaultHidpiOpt)) sb.append("export $k=${q(v)}\n")
+            ShortcutPrefs.ON -> for ((k, v) in pairs(s.hidpiOpt.ifBlank { Cfg.defaultHidpiOpt })) sb.append("export $k=${q(v)}\n")
             ShortcutPrefs.OFF -> sb.append("unset GDK_SCALE QT_FONT_DPI\n")
         }
         // variabel lingkungan buatan pengguna
