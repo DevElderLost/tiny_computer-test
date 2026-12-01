@@ -555,6 +555,9 @@ fi
             ShortcutPrefs.GPU_SOFTWARE -> {
                 sb.append("unset MESA_LOADER_DRIVER_OVERRIDE VK_ICD_FILENAMES VK_DRIVER_FILES MESA_VK_WSI_DEBUG LIBGL_KOPPER_DRI2 GALLIUM_DRIVER\n")
                 sb.append("export LIBGL_ALWAYS_SOFTWARE=1\n")
+                // libGL Freedreno OpenGL hanya berisi freedreno (tanpa driver software): jangan diwarisi dari env sesi
+                if (FreedrenoGl.selected() && FreedrenoGl.activeDir(ctx) != null)
+                    sb.append("case \"\$LD_LIBRARY_PATH\" in */${FreedrenoGl.DIR_NAME}/*) unset LD_LIBRARY_PATH;; esac\n")
             }
             ShortcutPrefs.GPU_TURNIP -> {
                 for ((k, v) in pairs(Launcher.turnipOpt(ctx))) sb.append("export $k=${q(v)}\n")

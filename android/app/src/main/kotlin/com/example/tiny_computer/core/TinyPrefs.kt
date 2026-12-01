@@ -125,6 +125,18 @@ object Cfg {
     var gladio: Boolean
         get() = TinyPrefs.getBool("gladio", false)
         set(v) = TinyPrefs.setBool("gladio", v)
+    /**
+     * Driver OpenGL guest saat GPU (Turnip) menyala, seperti pilihan driver grafis Winlator-Ludashi:
+     * "zink" (bawaan; OpenGL di atas Vulkan/Turnip) atau "freedreno" (Gallium freedreno + KGSL langsung, tanpa Vulkan).
+     * Tidak berkaitan dengan [gladio].
+     */
+    var glDriver: String
+        get() = TinyPrefs.getString("glDriver", "zink")
+        set(v) = TinyPrefs.setString("glDriver", v)
+    /** Versi paket Freedreno OpenGL (id di files/freedreno_gl) yang dipakai saat [glDriver] = "freedreno"; kosong = paket pertama yang terpasang. */
+    var freedrenoGl: String
+        get() = TinyPrefs.getString("freedrenoGl", "")
+        set(v) = TinyPrefs.setString("freedrenoGl", v)
     /** Driver Android (adrenotools) khusus renderer Vortek; kosong = driver sistem (libvulkan.so), bawaan Winlator. Terpisah dari [androidDriver] compositor. */
     var vortekDriver: String
         get() = TinyPrefs.getString("vortekDriver", "")

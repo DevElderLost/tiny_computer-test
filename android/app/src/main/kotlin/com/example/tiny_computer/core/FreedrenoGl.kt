@@ -1,0 +1,183 @@
+package com.example.tiny_computer.core
+
+import android.content.Context
+import android.net.Uri
+import android.util.Log
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+
+/**
+ * Freedreno OpenGL (Gallium freedreno + backend KGSL, presentasi lewat winsys GLX Xlib) untuk guest glibc.
+ * Port fitur "Freedreno OpenGL" Winlator-Ludashi (contents/OpenGLDriverManager, core/OpenGLDriverDefaults,
+ * XServerDisplayActivity.applyOpenGLDriverEnvVars) ke kontainer Tiny Computer.
+ *
+ * Seperti di Winlator, ini adalah PILIHAN DRIVER OPENGL: [Cfg.glDriver] memilih antara Zink (bawaan, OpenGL di atas
+ * Vulkan/Turnip) dan Freedreno OpenGL (GL langsung ke KGSL). Fitur ini tidak menyentuh Gladio sama sekali.
+ *
+ * Yang dipasang adalah SATU library: `libGL.so.1` monolitik (driver Freedreno sudah ditautkan ke dalamnya, tidak ada
+ * megadriver dan tidak ada `dri/`), dibangun oleh `extra/freedreno-gl` dari StevenMXZ/Freedreno. Folder
+ * `files/freedreno_gl/<id>/` terlihat dari guest lewat `--mount=/data` (sama seperti driver Vulkan Linux), jadi guest
+ * memuatnya lewat LD_LIBRARY_PATH ke path host yang sama.
+ *
+ * Beda dengan Winlator (bionic):
+ *  - Paket Winlator/Ludashi (zip `Freedreno-DRI3-*.zip`: libGL.so.1 + libgallium*.so, bionic) TIDAK bisa dimuat guest
+ *    glibc; [importPackage] menolaknya dengan pesan jelas. Pakai build glibc dari CI Tiny Computer.
+ *  - Tidak ada gralloc/AHardwareBuffer di guest, jadi tidak ada jalur DRI3 zero-copy: GPU (KGSL) merender, hasilnya
+ *    ditampilkan lewat XPutImage seperti Zink + MESA_VK_WSI_DEBUG=sw. SysV SHM sengaja dimatikan (XLIB_NO_SHM): server
+ *    X++ tidak punya layanan SysV SHM untuk guest dan syscall shmget diblokir di proot.
+ *
+ * Disambungkan lewat [Launcher.turnipOpt], jadi ikut ke semua jalur yang sudah memakainya (desktop, Shortcut, Flatpak),
+ * dan berlaku saat opsi GPU (Turnip/Zink) menyala.
+ */
+object FreedrenoGl {
+    private const val TAG = "FreedrenoGl"
+    const val DIR_NAME = "freedreno_gl"
+    const val DRIVER_ZINK = "zink"
+    const val DRIVER_FREEDRENO = "freedreno"
+    const val LIB = "libGL.so.1"
+    private const val META = "meta.json"
+    private const val BUNDLED_DIR = "linux_freedreno_gl"
+
+    fun root(ctx: Context) = File(ctx.filesDir, DIR_NAME)
+
+    private fun validId(id: String) = id.isNotEmpty() && !id.contains('/') && !id.contains("..")
+
+    fun isInstalled(ctx: Context, id: String): Boolean = validId(id) && File(File(root(ctx), id), LIB).isFile
+
+    fun installed(ctx: Context): List<String> =
+        root(ctx).listFiles()?.filter { it.isDirectory && !it.name.startsWith(".") && isInstalled(ctx, it.name) }
+            ?.map { it.name }?.sorted() ?: emptyList()
+
+    fun label(ctx: Context, id: String): String {
+        val meta = runCatching { JSONObject(File(File(root(ctx), id), META).readText()) }.getOrNull()
+        val name = meta?.optString("name", "").orEmpty().ifEmpty { id }
+        val ver = meta?.optString("driverVersion", "").orEmpty()
+        return if (ver.isEmpty() || name.contains(ver)) name else "$name $ver"
+    }
+
+    fun remove(ctx: Context, id: String) {
+        if (!validId(id)) return
+        File(root(ctx), id).deleteRecursively()
+        if (Cfg.freedrenoGl == id) Cfg.freedrenoGl = ""
+    }
+
+    /** True bila pengguna memilih Freedreno OpenGL sebagai driver OpenGL ([Cfg.glDriver]). */
+    fun selected(): Boolean = Cfg.glDriver == DRIVER_FREEDRENO
+
+    /**
+     * Folder paket Freedreno yang dipakai: [Cfg.freedrenoGl] bila terpasang, kalau kosong/hilang paket pertama yang
+     * terpasang (padanan "Bundled" di Winlator). Null bila belum ada paket sama sekali.
+     */
+    fun activeDir(ctx: Context): File? {
+        val id = Cfg.freedrenoGl.takeIf { isInstalled(ctx, it) } ?: installed(ctx).firstOrNull() ?: return null
+        return File(root(ctx), id)
+    }
+
+    /**
+     * Variabel lingkungan guest untuk driver Freedreno OpenGL, diawali spasi supaya bisa ditempel ke
+     * [Launcher.turnipOpt]. Nilainya mengikuti Winlator-Ludashi (applyOpenGLDriverEnvVars, cabang freedreno);
+     * env buatan pengguna (mis. env per Shortcut) diekspor sesudahnya sehingga menimpanya.
+     *  - LD_LIBRARY_PATH: libGL.so.1 Freedreno didahulukan.
+     *  - GALLIUM_DRIVER=freedreno: wajib; build xlib hanya berisi freedreno dan tidak punya driver implisit.
+     *  - MESA_LOADER_DRIVER_OVERRIDE=kgsl (menggantikan zink), MESA_GL_VERSION_OVERRIDE=3.3,
+     *    FD_MESA_DEBUG=hiprio,sysmem, vblank_mode=0: sama dengan Winlator. Variabel ZINK_* dibuang ([stripZink]).
+     *  - XLIB_NO_SHM=true: lihat catatan di atas (tanpa SysV SHM, langsung XPutImage).
+     */
+    fun envOpt(ctx: Context): String {
+        val dir = activeDir(ctx) ?: return ""
+        return " LD_LIBRARY_PATH=${dir.absolutePath} GALLIUM_DRIVER=freedreno MESA_LOADER_DRIVER_OVERRIDE=kgsl" +
+            " MESA_GL_VERSION_OVERRIDE=3.3 FD_MESA_DEBUG=hiprio,sysmem vblank_mode=0 XLIB_NO_SHM=true"
+    }
+
+    private val zinkVars = Regex("""\s*(?:MESA_LOADER_DRIVER_OVERRIDE|ZINK_[A-Z_]+)=\S+""")
+
+    /** Buang MESA_LOADER_DRIVER_OVERRIDE (zink) dan ZINK_* dari [opt]; dipakai saat Freedreno OpenGL menggantikan Zink. */
+    fun stripZink(opt: String): String = zinkVars.replace(opt, "").trim()
+
+    fun displayName(ctx: Context, uri: Uri): String = VulkanDrivers.displayName(ctx, uri)
+
+    /**
+     * Pasang paket dari [uri] (zip atau `.tzst`/`.tar.zst`, berisi `libGL.so.1`). Mengembalikan id; melempar
+     * [IllegalArgumentException] (pesan siap tampil) bila isinya bukan Freedreno glibc yang bisa dipakai.
+     */
+    fun importPackage(ctx: Context, uri: Uri): String {
+        val name = displayName(ctx, uri)
+        val stage = File(ctx.cacheDir, "fdgl-${System.nanoTime()}")
+        try {
+            stage.mkdirs()
+            val input = ctx.contentResolver.openInputStream(uri) ?: throw IOException("tidak bisa membuka $uri")
+            VulkanDrivers.extractStream(input, name.endsWith(".tzst", true) || name.endsWith(".tar.zst", true), stage)
+            return install(ctx, stage, name.removeSuffix(".zip").removeSuffix(".tzst").removeSuffix(".tar.zst"))
+        } finally {
+            stage.deleteRecursively()
+        }
+    }
+
+    /** Pasang Freedreno OpenGL bawaan APK (assets/linux_freedreno_gl); idempoten, dibandingkan lewat SHA-256. */
+    fun installBundled(ctx: Context): List<String> {
+        val names = ctx.assets.list(BUNDLED_DIR)?.filter { it.endsWith(".tzst") }?.sorted() ?: return emptyList()
+        val added = mutableListOf<String>()
+        for (n in names) {
+            val id = VulkanDrivers.sanitize(n.removeSuffix(".tzst"))
+            val sha = runCatching { VulkanDrivers.assetSha256(ctx, "$BUNDLED_DIR/$n") }.getOrNull()
+            if (isInstalled(ctx, id) && (sha == null || installedSha(ctx, id) == sha)) continue
+            val stage = File(ctx.cacheDir, "fdgl-${System.nanoTime()}")
+            try {
+                stage.mkdirs()
+                ctx.assets.open("$BUNDLED_DIR/$n").use { VulkanDrivers.extractStream(it, true, stage) }
+                added += install(ctx, stage, n.removeSuffix(".tzst"), forceId = id, bundledSha = sha)
+            } catch (e: Exception) {
+                Log.w(TAG, "Freedreno OpenGL bawaan $n gagal dipasang", e)
+            } finally {
+                stage.deleteRecursively()
+            }
+        }
+        if (added.isNotEmpty()) Log.i(TAG, "Freedreno OpenGL bawaan terpasang: $added")
+        return added
+    }
+
+    private fun installedSha(ctx: Context, id: String): String? = runCatching {
+        JSONObject(File(File(root(ctx), id), META).readText()).optString("bundledSha256", "").ifEmpty { null }
+    }.getOrNull()
+
+    private fun install(ctx: Context, stage: File, displayName: String, forceId: String? = null, bundledSha: String? = null): String {
+        // Paket Winlator menaruh libGL.so.1 di akar, paket opengl_*.tzst di usr/lib/libGL.so.1.5.0: cari di mana saja.
+        val files = stage.walkTopDown().filter { it.isFile }.toList()
+        val lib = files.firstOrNull { it.name == LIB }
+            ?: files.firstOrNull { it.name == "libGL.so.1.5.0" || it.name == "libGL.so" }
+            ?: throw IllegalArgumentException("Tidak ada libGL.so.1 di dalam paket.")
+        if (!VulkanDrivers.isAarch64Elf(lib)) throw IllegalArgumentException("libGL bukan ELF aarch64.")
+        // bionic menaut "libc.so"; glibc menaut "libc.so.6" (sama seperti pembeda driver Linux vs Android di VulkanDrivers)
+        if (!VulkanDrivers.containsAscii(lib, "libc.so.6"))
+            throw IllegalArgumentException("Build Android (bionic) dari Winlator tidak bisa dimuat kontainer glibc. Pakai build glibc dari CI Tiny Computer (extra/freedreno-gl).")
+        if (files.any { it.name.startsWith("libgallium") && it.name.endsWith(".so") })
+            throw IllegalArgumentException("Paket terpisah (libGL + libgallium) belum didukung; butuh libGL.so.1 monolitik (glx=xlib).")
+        if (!VulkanDrivers.containsAscii(lib, "/dev/kgsl-3d0"))
+            throw IllegalArgumentException("libGL ini tidak berisi driver Freedreno KGSL.")
+
+        val zipMeta = files.firstOrNull { it.name == META }?.let { runCatching { JSONObject(it.readText()) }.getOrNull() }
+        val name = zipMeta?.optString("name", "").orEmpty().ifEmpty { displayName }
+        val root = root(ctx).apply { mkdirs() }
+        val id = forceId ?: VulkanDrivers.uniqueId(root, VulkanDrivers.sanitize(name))
+        if (forceId != null) File(root, id).deleteRecursively()
+        val tmp = File(root, ".tmp-${System.nanoTime()}").apply { mkdirs() }
+        try {
+            lib.copyTo(File(tmp, LIB), overwrite = true)
+            File(tmp, META).writeText(
+                JSONObject().put("kind", "freedreno-gl").put("name", name)
+                    .put("driverVersion", zipMeta?.optString("driverVersion", "").orEmpty())
+                    .put("libc", "glibc").put("importedAt", System.currentTimeMillis())
+                    .apply { if (bundledSha != null) put("bundledSha256", bundledSha) }.toString(2),
+            )
+            val target = File(root, id)
+            if (!tmp.renameTo(target)) throw IOException("tidak bisa memindahkan ke $target")
+            // proses guest berjalan sebagai uid yang sama, tapi tetap buat dapat dibaca/dieksekusi
+            target.setExecutable(true, false); target.setReadable(true, false)
+            File(target, LIB).apply { setReadable(true, false); setExecutable(true, false) }
+            return id
+        } finally {
+            tmp.deleteRecursively()
+        }
+    }
+}

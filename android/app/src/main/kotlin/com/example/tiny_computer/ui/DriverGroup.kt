@@ -35,6 +35,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import com.example.tiny_computer.R
 import com.example.tiny_computer.core.Cfg
+import com.example.tiny_computer.core.FreedrenoGl
 import com.example.tiny_computer.core.VulkanDrivers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -56,10 +57,15 @@ fun DriverGroup() {
     var androidSel by remember { mutableStateOf(Cfg.androidDriver) }
     var vortekList by remember { mutableStateOf(VulkanDrivers.installedVortek(ctx)) }
     var vortekSel by remember { mutableStateOf(Cfg.vortekDriver) }
+    var fdList by remember { mutableStateOf(FreedrenoGl.installed(ctx)) }
+    var fdSel by remember { mutableStateOf(Cfg.freedrenoGl) }
+    var fdBusy by remember { mutableStateOf(false) }
+    var glSel by remember { mutableStateOf(Cfg.glDriver) }
     // Turnip Mesa bawaan APK mungkin baru selesai dipasang (MainApplication) saat halaman ini dibuka: muat ulang daftarnya.
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) { VulkanDrivers.installBundledLinux(ctx) }
+        withContext(Dispatchers.IO) { VulkanDrivers.installBundledLinux(ctx); FreedrenoGl.installBundled(ctx) }
         linux = VulkanDrivers.installedLinux(ctx)
+        fdList = FreedrenoGl.installed(ctx)
     }
     var busy by remember { mutableStateOf(false) }
     var vortekBusy by remember { mutableStateOf(false) }
@@ -76,6 +82,22 @@ fun DriverGroup() {
                 Cfg.vortekExtensions = "all" // daftar ekstensi milik driver sebelumnya tidak berlaku untuk driver baru
                 vortekList = VulkanDrivers.installedVortek(ctx)
                 Toast.makeText(ctx, ctx.getString(R.string.tc_drv_imported, VulkanDrivers.vortekLabel(ctx, id)), Toast.LENGTH_LONG).show()
+            }.onFailure {
+                Toast.makeText(ctx, ctx.getString(R.string.tc_drv_failed, it.message ?: it.javaClass.simpleName), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    val fdPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        fdBusy = true
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { FreedrenoGl.importPackage(ctx, uri) } }
+            fdBusy = false
+            r.onSuccess { id ->
+                Cfg.freedrenoGl = id; fdSel = id
+                fdList = FreedrenoGl.installed(ctx)
+                Toast.makeText(ctx, ctx.getString(R.string.tc_drv_imported, FreedrenoGl.label(ctx, id)), Toast.LENGTH_LONG).show()
             }.onFailure {
                 Toast.makeText(ctx, ctx.getString(R.string.tc_drv_failed, it.message ?: it.javaClass.simpleName), Toast.LENGTH_LONG).show()
             }
@@ -139,6 +161,33 @@ fun DriverGroup() {
         if (linuxSel.isNotEmpty() && linuxSel in linux) {
             DeckActionRow(stringResource(R.string.tc_drv_remove), VulkanDrivers.label(ctx, linuxSel, true), stringResource(R.string.tc_btn_remove)) {
                 VulkanDrivers.removeLinux(ctx, linuxSel); linuxSel = ""; linux = VulkanDrivers.installedLinux(ctx)
+            }
+        }
+
+        // Pilihan driver OpenGL guest (seperti Winlator-Ludashi): Zink (bawaan) atau Freedreno OpenGL. Tidak terkait Gladio.
+        DeckChoiceRow(
+            stringResource(R.string.tc_gl_driver), stringResource(R.string.tc_gl_driver_hint),
+            listOf(
+                FreedrenoGl.DRIVER_ZINK to stringResource(R.string.tc_gl_zink),
+                FreedrenoGl.DRIVER_FREEDRENO to stringResource(R.string.tc_gl_freedreno),
+            ),
+            glSel,
+        ) { glSel = it; Cfg.glDriver = it }
+        if (glSel == FreedrenoGl.DRIVER_FREEDRENO) {
+            DeckActionRow(
+                stringResource(R.string.tc_fdgl_import), stringResource(R.string.tc_fdgl_hint),
+                stringResource(if (fdBusy) R.string.tc_drv_importing else R.string.tc_btn_import),
+            ) { if (!fdBusy) fdPicker.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zstd", "*/*")) }
+            if (fdList.isNotEmpty()) {
+                val fdCur = if (fdSel in fdList) fdSel else fdList.first()
+                DeckChoiceRow(
+                    stringResource(R.string.tc_fdgl_version), null,
+                    fdList.map { it to FreedrenoGl.label(ctx, it) },
+                    fdCur,
+                ) { fdSel = it; Cfg.freedrenoGl = it }
+                DeckActionRow(stringResource(R.string.tc_fdgl_remove), FreedrenoGl.label(ctx, fdCur), stringResource(R.string.tc_btn_remove)) {
+                    FreedrenoGl.remove(ctx, fdCur); fdSel = ""; fdList = FreedrenoGl.installed(ctx)
+                }
             }
         }
 

@@ -222,6 +222,14 @@
     <!-- Impor driver (seperti DroidDeck) -->
     <string name="tc_drv_title">GPU drivers</string>
     <string name="tc_vortek">Vortek (Vulkan renderer)</string>
+    <string name="tc_gl_driver">OpenGL driver</string>
+    <string name="tc_gl_driver_hint">Zink: OpenGL on top of Vulkan (Turnip), the default. Freedreno OpenGL: OpenGL straight to the GPU (KGSL) without Vulkan. Applies when GPU (Turnip) is on, on next launch. Not related to Gladio.</string>
+    <string name="tc_gl_zink">Zink (default)</string>
+    <string name="tc_gl_freedreno">Freedreno OpenGL</string>
+    <string name="tc_fdgl_import">Import Freedreno OpenGL (glibc)</string>
+    <string name="tc_fdgl_hint">Freedreno (Gallium + KGSL) libGL for the container, zip/tzst with libGL.so.1. Winlator Android (bionic) packages cannot be loaded.</string>
+    <string name="tc_fdgl_version">Freedreno OpenGL version</string>
+    <string name="tc_fdgl_remove">Remove selected Freedreno OpenGL</string>
     <string name="tc_gladio">Gladio (OpenGL renderer)</string>
     <string name="tc_gladio_hint">Guest OpenGL calls run in the app process through OpenGL ES (libGL from Winlator). Needs the X++ display server. Applies on next launch.</string>
     <string name="tc_vortek_vk_version">Vortek Vulkan version</string>

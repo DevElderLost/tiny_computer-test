@@ -665,7 +665,24 @@ TMPDIR=${'$'}DATA_DIR/pulseaudio_tmp HOME=${'$'}DATA_DIR/pulseaudio_tmp XDG_CONF
      * ada. Dulu path ke `freedreno_icd.aarch64.json` yang tidak ada tetap dikirim, sehingga vulkaninfo
      * gagal "Failed to open JSON file" -> "Found no drivers".
      */
-    fun turnipOpt(ctx: Context): String = (turnipOptVulkan(ctx) + gladioOpt(ctx)).trim()
+    fun turnipOpt(ctx: Context): String = (openGlDriverOpt(ctx, turnipOptVulkan(ctx)) + gladioOpt(ctx)).trim()
+
+    /**
+     * Pilihan driver OpenGL (Pengaturan > Driver > OpenGL driver), seperti Winlator-Ludashi: Zink (bawaan; [vulkanOpt]
+     * dipakai apa adanya) atau Freedreno OpenGL (Gallium/KGSL, glibc). Pada Freedreno, MESA_LOADER_DRIVER_OVERRIDE=zink dan
+     * ZINK_* dibuang lalu env Freedreno ([FreedrenoGl.envOpt]) ditambahkan; ICD Vulkan tetap ada untuk aplikasi Vulkan.
+     * Bila Freedreno dipilih tetapi belum ada paket terpasang, jatuh balik ke Zink. Gladio tidak dipengaruhi.
+     */
+    private fun openGlDriverOpt(ctx: Context, vulkanOpt: String): String {
+        if (!FreedrenoGl.selected()) return vulkanOpt
+        val fd = FreedrenoGl.envOpt(ctx)
+        if (fd.isEmpty()) {
+            Log.w("Launcher", "Freedreno OpenGL dipilih tetapi belum ada paket; pakai Zink. Impor di Pengaturan > Driver")
+            return vulkanOpt
+        }
+        Log.i("Launcher", "Freedreno OpenGL aktif:$fd")
+        return FreedrenoGl.stripZink(vulkanOpt) + fd
+    }
 
     /** Gladio: libGL guest dari /usr/lib/gladio didahulukan lewat LD_LIBRARY_PATH; renderer GL berjalan di proses aplikasi. */
     private fun gladioOpt(ctx: Context): String {

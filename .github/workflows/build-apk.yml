@@ -32,6 +32,11 @@ on:
         required: false
         type: boolean
         default: true
+      build_freedreno_gl:
+        description: "Bangun Freedreno OpenGL glibc (extra/freedreno-gl, sumber StevenMXZ/Freedreno) dan sertakan di APK"
+        required: false
+        type: boolean
+        default: true
       release_tag:
         description: "Tag release di Cateners/tiny_container untuk ambil jniLibs.zip & patch.tar.gz. Default v1.1.0 -- JANGAN pakai 'latest', upstream sudah rename repo & rilis v4.0.0 sudah tidak menyertakan patch.tar.gz lagi."
         required: true
@@ -78,9 +83,47 @@ jobs:
           path: /tmp/turnip-out/*.tzst
           if-no-files-found: error
 
+  # ---- Freedreno OpenGL (libGL.so.1 glibc aarch64: Gallium freedreno + KGSL + GLX Xlib) dari StevenMXZ/Freedreno ----
+  # Port "Freedreno OpenGL" Winlator-Ludashi ke guest glibc. Native di runner arm64, di dalam kontainer Debian yang sama
+  # dengan rootfs. Opsional: bila gagal, build APK tetap jalan tanpa pilihan Freedreno OpenGL bawaan.
+  freedreno_gl:
+    name: Freedreno OpenGL (glibc)
+    if: ${{ github.event_name == 'push' || inputs.build_freedreno_gl }}
+    runs-on: ubuntu-24.04-arm
+    continue-on-error: true
+    timeout-minutes: 120
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve commit Freedreno
+        id: ver
+        run: |
+          rev=$(git ls-remote https://github.com/StevenMXZ/Freedreno refs/heads/main | cut -f1)
+          test -n "$rev"
+          echo "rev=$rev" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Cache Freedreno OpenGL
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: /tmp/freedreno-gl-out
+          key: freedreno-gl-${{ steps.ver.outputs.rev }}-${{ hashFiles('extra/freedreno-gl/**') }}
+
+      - name: Build Freedreno OpenGL (StevenMXZ/Freedreno @ main)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: sh extra/freedreno-gl/build.sh main /tmp/freedreno-gl-out
+
+      - name: Upload Freedreno OpenGL
+        uses: actions/upload-artifact@v4
+        with:
+          name: freedreno-gl-linux
+          path: /tmp/freedreno-gl-out/*.tzst
+          if-no-files-found: error
+
   build:
-    # Turnip opsional: tetap jalan walau job turnip gagal/dilewati.
-    needs: turnip
+    # Turnip dan Freedreno OpenGL opsional: tetap jalan walau job-nya gagal/dilewati.
+    needs: [turnip, freedreno_gl]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     # Kalau trigger-nya push -> selalu build RELEASE (unsigned kalau secret keystore kosong) & desktop_env xfce.
@@ -272,6 +315,32 @@ jobs:
             rmdir android/app/src/main/assets/linux_turnip 2>/dev/null || true
           else
             ls -lh android/app/src/main/assets/linux_turnip
+          fi
+
+      # ---- Freedreno OpenGL (job freedreno_gl di atas) -> assets/linux_freedreno_gl/*.tzst ----
+      # Aplikasi memasangnya ke daftar versi Freedreno OpenGL (Pengaturan -> Driver -> OpenGL driver) saat dibuka. Driver OpenGL
+      # bawaan tetap Zink sampai pengguna memilih Freedreno OpenGL; tanpa berkas ini tidak ada yang berubah.
+      - name: Ambil Freedreno OpenGL
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: freedreno-gl-linux
+          path: /tmp/freedreno-gl-dl
+
+      - name: Taruh Freedreno OpenGL ke assets/linux_freedreno_gl
+        run: |
+          sudo apt-get install -y zstd
+          mkdir -p android/app/src/main/assets/linux_freedreno_gl
+          n=0
+          for f in /tmp/freedreno-gl-dl/freedreno-gl-*.tzst; do
+            [ -f "$f" ] || continue
+            zstd -t "$f" && cp "$f" android/app/src/main/assets/linux_freedreno_gl/ && n=$((n+1))
+          done
+          if [ "$n" -eq 0 ]; then
+            echo "::warning::Tidak ada Freedreno OpenGL; APK tanpa pilihan Freedreno OpenGL bawaan (masih bisa diimpor manual)."
+            rmdir android/app/src/main/assets/linux_freedreno_gl 2>/dev/null || true
+          else
+            ls -lh android/app/src/main/assets/linux_freedreno_gl
           fi
 
       # AGP/AAPT meng-gunzip asset berakhiran .gz lalu membuang akhiran-nya (patch.tar.gz -> patch.tar).

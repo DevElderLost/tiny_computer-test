@@ -220,7 +220,7 @@ object VulkanDrivers {
         return added
     }
 
-    private fun assetSha256(ctx: Context, path: String): String {
+    internal fun assetSha256(ctx: Context, path: String): String {
         val md = java.security.MessageDigest.getInstance("SHA-256")
         ctx.assets.open(path).use { s ->
             val b = ByteArray(1 shl 16)
@@ -246,7 +246,7 @@ object VulkanDrivers {
         extractStream(input, name.endsWith(".tzst", true) || name.endsWith(".tar.zst", true), dest)
     }
 
-    private fun extractStream(input: java.io.InputStream, tar: Boolean, dest: File) {
+    internal fun extractStream(input: java.io.InputStream, tar: Boolean, dest: File) {
         var total = 0L
         val root = dest.canonicalFile
         fun sink(entryName: String, copy: (java.io.OutputStream) -> Unit) {
@@ -341,20 +341,20 @@ object VulkanDrivers {
 
     // ------------------------------------------------------------------ util
 
-    private fun uniqueId(root: File, base: String): String {
+    internal fun uniqueId(root: File, base: String): String {
         var id = base
         var n = 2
         while (File(root, id).exists()) id = "$base-${n++}"
         return id
     }
 
-    private fun sanitize(name: String): String {
+    internal fun sanitize(name: String): String {
         val s = name.trim().replace(Regex("[^A-Za-z0-9._-]+"), "_").replace(Regex("^[._]+"), "").take(64)
         return s.ifEmpty { "driver" }
     }
 
     /** Magic ELF, 64-bit, little-endian, e_machine = 0xB7 (AArch64). */
-    private fun isAarch64Elf(f: File): Boolean = runCatching {
+    internal fun isAarch64Elf(f: File): Boolean = runCatching {
         FileInputStream(f).use { i ->
             val h = ByteArray(20)
             var n = 0
@@ -365,7 +365,7 @@ object VulkanDrivers {
     }.getOrDefault(false)
 
     /** Pemindaian byte untuk soname: "libc.so.6" (glibc, berversi) vs "libc.so" (bionic). */
-    private fun containsAscii(f: File, needle: String): Boolean = runCatching {
+    internal fun containsAscii(f: File, needle: String): Boolean = runCatching {
         val nb = needle.toByteArray(Charsets.US_ASCII)
         FileInputStream(f).use { i ->
             val buf = ByteArray(1 shl 16)
