@@ -230,6 +230,12 @@
     <string name="tc_fdgl_hint">Freedreno (Gallium + KGSL) libGL for the container, zip/tzst with libGL.so.1. Winlator Android (bionic) packages cannot be loaded.</string>
     <string name="tc_fdgl_version">Freedreno OpenGL version</string>
     <string name="tc_fdgl_remove">Remove selected Freedreno OpenGL</string>
+    <string name="tc_zdri3_title">Custom Zink (DRI3)</string>
+    <string name="tc_zdri3_hint">Mesa Zink built by CI (extra/zink-dri3) that replaces the container\'s own Zink when installed. With Enable DRI3 on, EGL no longer needs the LIBGL_KOPPER_DRI2 override. Off, or without a package, the container\'s Zink is used. Applies on next launch.</string>
+    <string name="tc_zdri3_import">Import custom Zink (glibc)</string>
+    <string name="tc_zdri3_import_hint">zip/tzst with libGLX_mesa.so.0, libEGL_mesa.so.0 and libgallium-*.so (aarch64, glibc, Mesa 25.1 or newer).</string>
+    <string name="tc_zdri3_version">Custom Zink version</string>
+    <string name="tc_zdri3_remove">Remove selected custom Zink</string>
     <string name="tc_gladio">Gladio (OpenGL renderer)</string>
     <string name="tc_gladio_hint">Guest OpenGL calls run in the app process through OpenGL ES (libGL from Winlator). Needs the X++ display server. Applies on next launch.</string>
     <string name="tc_vortek_vk_version">Vortek Vulkan version</string>

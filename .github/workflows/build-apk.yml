@@ -37,6 +37,11 @@ on:
         required: false
         type: boolean
         default: true
+      build_zink_dri3:
+        description: "Bangun Zink custom DRI3 (extra/zink-dri3, Mesa 26) dan sertakan di APK; Zink rootfs tetap fallback"
+        required: false
+        type: boolean
+        default: true
       release_tag:
         description: "Tag release di Cateners/tiny_container untuk ambil jniLibs.zip & patch.tar.gz. Default v1.1.0 -- JANGAN pakai 'latest', upstream sudah rename repo & rilis v4.0.0 sudah tidak menyertakan patch.tar.gz lagi."
         required: true
@@ -121,9 +126,49 @@ jobs:
           path: /tmp/freedreno-gl-out/*.tzst
           if-no-files-found: error
 
+  # ---- Zink custom DRI3 (libgallium + libGLX_mesa + libEGL_mesa, glibc aarch64) dari Mesa 26 + extra/zink-dri3/zink-dri3.patch ----
+  # Menggantikan Zink bawaan rootfs bila terpasang; Zink rootfs tetap fallback. Native di runner arm64, di dalam kontainer Debian
+  # yang sama dengan rootfs. Opsional: bila gagal (mis. patch belum cocok dengan Mesa terbaru), build APK tetap jalan dan
+  # guest memakai Zink rootfs seperti sebelumnya.
+  zink_dri3:
+    name: Zink DRI3 Mesa ${{ matrix.mesa }}
+    if: ${{ github.event_name == 'push' || inputs.build_zink_dri3 }}
+    runs-on: ubuntu-24.04-arm
+    continue-on-error: true
+    timeout-minutes: 120
+    strategy:
+      fail-fast: false
+      matrix:
+        mesa: ["26"]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Resolve versi Mesa
+        id: ver
+        run: sh extra/turnip-mesa/resolve-version.sh "${{ matrix.mesa }}" | tee -a "$GITHUB_OUTPUT"
+
+      - name: Cache Zink DRI3
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: /tmp/zink-dri3-out
+          key: zink-dri3-${{ matrix.mesa }}-${{ steps.ver.outputs.rev }}-${{ hashFiles('extra/zink-dri3/**', 'extra/turnip-mesa/resolve-version.sh') }}
+
+      - name: Build Zink DRI3 (Mesa ${{ matrix.mesa }} -> ${{ steps.ver.outputs.ref }})
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: sh extra/zink-dri3/build.sh "${{ matrix.mesa }}" /tmp/zink-dri3-out
+
+      - name: Upload Zink DRI3
+        uses: actions/upload-artifact@v4
+        with:
+          name: zink-dri3-linux-${{ matrix.mesa }}
+          path: /tmp/zink-dri3-out/*.tzst
+          if-no-files-found: error
+
   build:
-    # Turnip dan Freedreno OpenGL opsional: tetap jalan walau job-nya gagal/dilewati.
-    needs: [turnip, freedreno_gl]
+    # Turnip, Freedreno OpenGL, dan Zink DRI3 opsional: tetap jalan walau job-nya gagal/dilewati.
+    needs: [turnip, freedreno_gl, zink_dri3]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     # Kalau trigger-nya push -> selalu build RELEASE (unsigned kalau secret keystore kosong) & desktop_env xfce.
@@ -341,6 +386,33 @@ jobs:
             rmdir android/app/src/main/assets/linux_freedreno_gl 2>/dev/null || true
           else
             ls -lh android/app/src/main/assets/linux_freedreno_gl
+          fi
+
+      # ---- Zink custom DRI3 (job zink_dri3 di atas) -> assets/linux_zink_dri3/*.tzst ----
+      # Aplikasi memasangnya saat dibuka dan memakainya MENGGANTIKAN Zink rootfs (sakelar Pengaturan -> Driver -> Custom Zink).
+      # Tanpa berkas ini tidak ada yang berubah: guest tetap memakai Zink bawaan rootfs.
+      - name: Ambil Zink DRI3
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          pattern: zink-dri3-linux-*
+          path: /tmp/zink-dri3-dl
+          merge-multiple: true
+
+      - name: Taruh Zink DRI3 ke assets/linux_zink_dri3
+        run: |
+          sudo apt-get install -y zstd
+          mkdir -p android/app/src/main/assets/linux_zink_dri3
+          n=0
+          for f in /tmp/zink-dri3-dl/zink-dri3-*.tzst; do
+            [ -f "$f" ] || continue
+            zstd -t "$f" && cp "$f" android/app/src/main/assets/linux_zink_dri3/ && n=$((n+1))
+          done
+          if [ "$n" -eq 0 ]; then
+            echo "::warning::Tidak ada Zink DRI3; APK memakai Zink bawaan rootfs (masih bisa diimpor manual)."
+            rmdir android/app/src/main/assets/linux_zink_dri3 2>/dev/null || true
+          else
+            ls -lh android/app/src/main/assets/linux_zink_dri3
           fi
 
       # AGP/AAPT meng-gunzip asset berakhiran .gz lalu membuang akhiran-nya (patch.tar.gz -> patch.tar).

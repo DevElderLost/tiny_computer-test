@@ -137,6 +137,17 @@ object Cfg {
     var freedrenoGl: String
         get() = TinyPrefs.getString("freedrenoGl", "")
         set(v) = TinyPrefs.setString("freedrenoGl", v)
+    /**
+     * Pakai Zink custom (extra/zink-dri3, DRI3) sebagai pengganti Zink rootfs bila ada paket terpasang. Bawaan menyala; bila
+     * mati atau tidak ada paket, guest memakai Zink bawaan rootfs (fallback). Hanya bermakna saat [glDriver] = "zink".
+     */
+    var zinkDri3: Boolean
+        get() = TinyPrefs.getBool("zinkDri3", true)
+        set(v) = TinyPrefs.setBool("zinkDri3", v)
+    /** Versi paket Zink custom (id di files/zink_dri3); kosong = paket pertama yang terpasang. */
+    var zinkDri3Id: String
+        get() = TinyPrefs.getString("zinkDri3Id", "")
+        set(v) = TinyPrefs.setString("zinkDri3Id", v)
     /** Driver Android (adrenotools) khusus renderer Vortek; kosong = driver sistem (libvulkan.so), bawaan Winlator. Terpisah dari [androidDriver] compositor. */
     var vortekDriver: String
         get() = TinyPrefs.getString("vortekDriver", "")

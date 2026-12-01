@@ -558,12 +558,17 @@ fi
                 // libGL Freedreno OpenGL hanya berisi freedreno (tanpa driver software): jangan diwarisi dari env sesi
                 if (FreedrenoGl.selected() && FreedrenoGl.activeDir(ctx) != null)
                     sb.append("case \"\$LD_LIBRARY_PATH\" in */${FreedrenoGl.DIR_NAME}/*) unset LD_LIBRARY_PATH;; esac\n")
+                // Zink custom (extra/zink-dri3) hanya berisi Zink (tanpa llvmpipe): untuk software rendering pakai Mesa rootfs
+                if (ZinkDri3.inUse(ctx))
+                    sb.append("case \"\$LD_LIBRARY_PATH\" in */${ZinkDri3.DIR_NAME}/*) unset LD_LIBRARY_PATH;; esac\n")
             }
             ShortcutPrefs.GPU_TURNIP -> {
                 for ((k, v) in pairs(Launcher.turnipOpt(ctx))) sb.append("export $k=${q(v)}\n")
                 // lihat alasan di Launcher.guestSpec: Xwayland tanpa DRI3
-                // LIBGL_KOPPER_DRI2 selalu: EGL di atas X11 butuh ini agar tidak jatuh ke llvmpipe saat DRI3Open ditolak
-                sb.append("export LIBGL_KOPPER_DRI2=true\n")
+                // LIBGL_KOPPER_DRI2: EGL di atas X11 butuh ini agar tidak jatuh ke llvmpipe saat DRI3Open ditolak. Tidak
+                // perlu pada Zink custom (extra/zink-dri3) bila server benar-benar punya DRI3 (Xwayland hasil patch).
+                if (!(ZinkDri3.inUse(ctx) && ShortcutPrefs.dri3(id) && Launcher.dri3XwaylandActive() && !xpp))
+                    sb.append("export LIBGL_KOPPER_DRI2=true\n")
                 // X++ tidak punya DRI3 yang bisa dipakai Mesa biasa: WSI software (GPU merender, PutImage menampilkan)
                 if (!ShortcutPrefs.dri3(id) || xpp) sb.append("export MESA_VK_WSI_DEBUG=sw\n")
             }

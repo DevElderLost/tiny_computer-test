@@ -37,6 +37,7 @@ import com.example.tiny_computer.R
 import com.example.tiny_computer.core.Cfg
 import com.example.tiny_computer.core.FreedrenoGl
 import com.example.tiny_computer.core.VulkanDrivers
+import com.example.tiny_computer.core.ZinkDri3
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -60,12 +61,16 @@ fun DriverGroup() {
     var fdList by remember { mutableStateOf(FreedrenoGl.installed(ctx)) }
     var fdSel by remember { mutableStateOf(Cfg.freedrenoGl) }
     var fdBusy by remember { mutableStateOf(false) }
+    var zkList by remember { mutableStateOf(ZinkDri3.installed(ctx)) }
+    var zkSel by remember { mutableStateOf(Cfg.zinkDri3Id) }
+    var zkBusy by remember { mutableStateOf(false) }
     var glSel by remember { mutableStateOf(Cfg.glDriver) }
     // Turnip Mesa bawaan APK mungkin baru selesai dipasang (MainApplication) saat halaman ini dibuka: muat ulang daftarnya.
     LaunchedEffect(Unit) {
-        withContext(Dispatchers.IO) { VulkanDrivers.installBundledLinux(ctx); FreedrenoGl.installBundled(ctx) }
+        withContext(Dispatchers.IO) { VulkanDrivers.installBundledLinux(ctx); FreedrenoGl.installBundled(ctx); ZinkDri3.installBundled(ctx) }
         linux = VulkanDrivers.installedLinux(ctx)
         fdList = FreedrenoGl.installed(ctx)
+        zkList = ZinkDri3.installed(ctx)
     }
     var busy by remember { mutableStateOf(false) }
     var vortekBusy by remember { mutableStateOf(false) }
@@ -98,6 +103,22 @@ fun DriverGroup() {
                 Cfg.freedrenoGl = id; fdSel = id
                 fdList = FreedrenoGl.installed(ctx)
                 Toast.makeText(ctx, ctx.getString(R.string.tc_drv_imported, FreedrenoGl.label(ctx, id)), Toast.LENGTH_LONG).show()
+            }.onFailure {
+                Toast.makeText(ctx, ctx.getString(R.string.tc_drv_failed, it.message ?: it.javaClass.simpleName), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    val zkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { uri ->
+        if (uri == null) return@rememberLauncherForActivityResult
+        zkBusy = true
+        scope.launch {
+            val r = withContext(Dispatchers.IO) { runCatching { ZinkDri3.importPackage(ctx, uri) } }
+            zkBusy = false
+            r.onSuccess { id ->
+                Cfg.zinkDri3Id = id; zkSel = id
+                zkList = ZinkDri3.installed(ctx)
+                Toast.makeText(ctx, ctx.getString(R.string.tc_drv_imported, ZinkDri3.label(ctx, id)), Toast.LENGTH_LONG).show()
             }.onFailure {
                 Toast.makeText(ctx, ctx.getString(R.string.tc_drv_failed, it.message ?: it.javaClass.simpleName), Toast.LENGTH_LONG).show()
             }
@@ -173,6 +194,28 @@ fun DriverGroup() {
             ),
             glSel,
         ) { glSel = it; Cfg.glDriver = it }
+        // Zink custom (DRI3): menggantikan Zink rootfs bila terpasang dan menyala; mati/tidak ada paket = Zink rootfs (fallback).
+        if (glSel == FreedrenoGl.DRIVER_ZINK) {
+            DeckSwitchRow(
+                stringResource(R.string.tc_zdri3_title), stringResource(R.string.tc_zdri3_hint),
+                Cfg.zinkDri3,
+            ) { Cfg.zinkDri3 = it }
+            DeckActionRow(
+                stringResource(R.string.tc_zdri3_import), stringResource(R.string.tc_zdri3_import_hint),
+                stringResource(if (zkBusy) R.string.tc_drv_importing else R.string.tc_btn_import),
+            ) { if (!zkBusy) zkPicker.launch(arrayOf("application/zip", "application/octet-stream", "application/x-zstd", "*/*")) }
+            if (zkList.isNotEmpty()) {
+                val zkCur = if (zkSel in zkList) zkSel else zkList.first()
+                DeckChoiceRow(
+                    stringResource(R.string.tc_zdri3_version), null,
+                    zkList.map { it to ZinkDri3.label(ctx, it) },
+                    zkCur,
+                ) { zkSel = it; Cfg.zinkDri3Id = it }
+                DeckActionRow(stringResource(R.string.tc_zdri3_remove), ZinkDri3.label(ctx, zkCur), stringResource(R.string.tc_btn_remove)) {
+                    ZinkDri3.remove(ctx, zkCur); zkSel = ""; zkList = ZinkDri3.installed(ctx)
+                }
+            }
+        }
         if (glSel == FreedrenoGl.DRIVER_FREEDRENO) {
             DeckActionRow(
                 stringResource(R.string.tc_fdgl_import), stringResource(R.string.tc_fdgl_hint),

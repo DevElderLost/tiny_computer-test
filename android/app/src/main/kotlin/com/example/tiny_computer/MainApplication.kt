@@ -6,6 +6,7 @@ import com.example.tiny_computer.core.FreedrenoGl
 import com.example.tiny_computer.core.TinyEnv
 import com.example.tiny_computer.core.TinyPrefs
 import com.example.tiny_computer.core.VulkanDrivers
+import com.example.tiny_computer.core.ZinkDri3
 import me.weishu.reflection.Reflection
 
 class MainApplication : Application() {
@@ -18,6 +19,8 @@ class MainApplication : Application() {
         Thread { runCatching { VulkanDrivers.installBundledLinux(this) } }.start()
         // Freedreno OpenGL bawaan APK (assets/linux_freedreno_gl); hanya dipasang ke daftar, tetap mati sampai dipilih.
         Thread { runCatching { FreedrenoGl.installBundled(this) } }.start()
+        // Zink custom (DRI3) bawaan APK (assets/linux_zink_dri3); dipakai otomatis bila ada, Zink rootfs tetap sebagai fallback.
+        Thread { runCatching { ZinkDri3.installBundled(this) } }.start()
     }
 
     override fun attachBaseContext(base: Context?) {

@@ -38,9 +38,12 @@ object Launcher {
         else ""
 
     fun xwaylandBin(): String =
-        if (Cfg.dri3 && File(TinyEnv.dataPath, "tiny/extra/Xwayland").isFile)
+        if (dri3XwaylandActive())
             "/home/tiny/.local/share/tiny/extra/Xwayland"
         else "Xwayland"
+
+    /** True bila Xwayland hasil patch (DRI3 tanpa DRM) yang dipakai: "Enable DRI3" menyala dan berkas extra/Xwayland ada. */
+    fun dri3XwaylandActive(): Boolean = Cfg.dri3 && File(TinyEnv.dataPath, "tiny/extra/Xwayland").isFile
 
     @Volatile private var audioProcess: Process? = null
     @Volatile private var started = false
@@ -674,7 +677,9 @@ TMPDIR=${'$'}DATA_DIR/pulseaudio_tmp HOME=${'$'}DATA_DIR/pulseaudio_tmp XDG_CONF
      * Bila Freedreno dipilih tetapi belum ada paket terpasang, jatuh balik ke Zink. Gladio tidak dipengaruhi.
      */
     private fun openGlDriverOpt(ctx: Context, vulkanOpt: String): String {
-        if (!FreedrenoGl.selected()) return vulkanOpt
+        // Zink: Zink custom (extra/zink-dri3) bila terpasang dan menyala; kalau tidak, ZinkDri3.envOpt kosong dan guest
+        // memakai Zink bawaan rootfs (fallback). Freedreno OpenGL dan Gladio tidak memakainya.
+        if (!FreedrenoGl.selected()) return (vulkanOpt + ZinkDri3.envOpt(ctx).also { if (it.isNotEmpty()) Log.i("Launcher", "Zink custom aktif:$it") }).trim()
         val fd = FreedrenoGl.envOpt(ctx)
         if (fd.isEmpty()) {
             Log.w("Launcher", "Freedreno OpenGL dipilih tetapi belum ada paket; pakai Zink. Impor di Pengaturan > Driver")
@@ -829,7 +834,9 @@ $data/bin/virgl_test_server ${Cfg.defaultVirglCommand}""".trimIndent(),
             // dipasang supaya presentasi Vulkan memakai DRI3. LIBGL_KOPPER_DRI2 tetap dipasang: EGL di atas X11
             // (mis. OpenGL milik Wine) memanggil DRI3Open, yang sengaja ditolak server tanpa DRM, lalu Mesa diam-diam
             // jatuh ke llvmpipe. Variabel ini melewati DRI3Open (platform_x11.c) dan Kopper tetap memakai WSI DRI3.
-            extraOpt.append("LIBGL_KOPPER_DRI2=true ")
+            // Zink custom (extra/zink-dri3) sudah menoleransi DRI3Open yang ditolak (EGL di platform_x11.c), jadi override ini
+            // hanya dipasang bila Zink rootfs yang dipakai atau server tidak punya DRI3 (Xwayland biasa / X++).
+            if (!(ZinkDri3.inUse(ctx) && dri3XwaylandActive() && !Cfg.desktopXpp)) extraOpt.append("LIBGL_KOPPER_DRI2=true ")
             // X++ (Display server) tidak punya DRI3 yang bisa dipakai Mesa biasa: selalu WSI software, GPU tetap merender
             if (!Cfg.dri3 || Cfg.desktopXpp) extraOpt.append("MESA_VK_WSI_DEBUG=sw ")
         }

@@ -1,0 +1,49 @@
+diff --git a/src/egl/drivers/dri2/platform_x11.c b/src/egl/drivers/dri2/platform_x11.c
+--- a/src/egl/drivers/dri2/platform_x11.c
++++ b/src/egl/drivers/dri2/platform_x11.c
+@@ -1237,6 +1237,11 @@
+    const bool force_zink =
+       disp->Options.Zink && debug_get_bool_option("LIBGL_KOPPER_DRI2", false);
+ 
++   /* Set when DRI3Open was refused but Zink + Kopper can still present through
++    * the Vulkan WSI (see below).
++    */
++   bool zink_no_render_node = false;
++
+    /*
+     * Every hardware driver_name is set using strdup. Doing the same in
+     * here will allow is to simply free the memory at dri2_terminate().
+@@ -1270,15 +1275,30 @@
+       /* the status here is ignored for zink-with-kopper and swrast,
+        * otherwise return whatever error/fallback status as failure
+        */
+-      if (!status && !dri2_dpy->kopper && !disp->Options.ForceSoftware)
+-         return EGL_FALSE;
++      if (!status && !dri2_dpy->kopper && !disp->Options.ForceSoftware) {
++         /* dri2_dpy->kopper is only set by dri2_detect_swrast_kopper(), which
++          * runs after this check, so it is still false here and a refused
++          * DRI3Open failed Zink although the comment above says it must not.
++          * Zink with Kopper presents through the Vulkan WSI and does not need
++          * the render node: servers without a DRM device (Xwayland without
++          * glamor, e.g. proot on Android) refuse DRI3Open on purpose while
++          * still implementing DRI3 1.2 + Present.  Decide from the display
++          * options and go on like the LIBGL_KOPPER_DRI2 path does.
++          */
++         const bool zink_kopper = disp->Options.Zink &&
++            !debug_get_bool_option("LIBGL_KOPPER_DISABLE", false) &&
++            disp->Platform != _EGL_PLATFORM_ANDROID;
++         if (!zink_kopper)
++            return EGL_FALSE;
++         zink_no_render_node = true;
++      }
+    }
+ #endif
+ 
+    dri2_detect_swrast_kopper(disp);
+ 
+    if (dri2_dpy->kopper)
+-      return dri2_initialize_x11_kopper(disp, force_zink);
++      return dri2_initialize_x11_kopper(disp, force_zink || zink_no_render_node);
+ 
+    if (disp->Options.ForceSoftware)
+       return dri2_initialize_x11_swrast(disp);
