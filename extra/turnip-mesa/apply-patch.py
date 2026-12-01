@@ -77,14 +77,17 @@ def custom_kgsl_display(tree):
     MENGIKLANKAN ekstensi itu. vulkaninfo mengaktifkan semua ekstensi instance, jadi vkEnumeratePhysicalDevices gagal
     (VK_ERROR_INITIALIZATION_FAILED) dan tidak ada GPU terdeteksi. Pengecekan itu dibuang: tanpa DRM master tidak ada
     display (daftar kosong), sedangkan jalur render/present X11 dan Wayland tidak terpengaruh. Bila bentuk kodenya tidak
-    dikenali, hasilnya \"skip\" (tidak fatal; hanya vulkaninfo yang tetap gagal)."""
+    dikenali, build DIGAGALKAN (lebih baik tanpa driver itu daripada driver yang diam-diam masih menolak KHR_display)."""
     path = os.path.join(tree, "src/freedreno/vulkan/tu_knl_kgsl.cc")
     if not os.path.isfile(path):
         print("custom tu_knl_kgsl.cc: berkas tidak ada")
-        return "skip"
+        return False
     text = open(path, encoding="utf-8").read()
     marker = "turnip-kgsl: KHR_display diizinkan"
     if marker in text:
+        return True
+    if "I can't KHR_display" not in text:
+        print("custom tu_knl_kgsl.cc: tidak ada pengecekan KHR_display (sudah dibuang di versi ini)")
         return True
     rx = re.compile(
         r'^([ \t]*)if[ \t]*\([^()]*enabled_extensions\.KHR_display[^()]*\)[ \t]*\{[^{}]*I can\'t KHR_display[^{}]*\}[ \t]*\n',
@@ -95,7 +98,7 @@ def custom_kgsl_display(tree):
         for i, l in enumerate(lines):
             if "KHR_display" in l:
                 print("\n".join(f"   {j + 1}: {lines[j]}" for j in range(max(0, i - 3), min(len(lines), i + 5))))
-        return "skip"
+        return False
     new = rx.sub(lambda m: f"{m.group(1)}/* {marker}: vulkaninfo mengaktifkannya */\n", text, count=1)
     open(path, "w", encoding="utf-8").write(new)
     return True
@@ -169,8 +172,6 @@ def main():
     res = custom_kgsl_display(tree)
     if res is True:
         print("OK       src/freedreno/vulkan/tu_knl_kgsl.cc (kustom, KHR_display)")
-    elif res == "skip":
-        print("SKIP     src/freedreno/vulkan/tu_knl_kgsl.cc (kustom, tidak fatal)")
     else:
         print("GAGAL    src/freedreno/vulkan/tu_knl_kgsl.cc (kustom)")
         bad.append("src/freedreno/vulkan/tu_knl_kgsl.cc")

@@ -200,12 +200,15 @@ object VulkanDrivers {
         val added = mutableListOf<String>()
         for (n in names) {
             val id = sanitize(n.removeSuffix(".tzst"))
-            if (isLinuxInstalled(ctx, id)) continue
+            // Id = versi Mesa, jadi build baru (patch/skrip berubah) bernama SAMA dengan yang sudah terpasang. Tanpa
+            // pembandingan isi, APK baru tidak pernah menggantikan driver lama di perangkat.
+            val sha = runCatching { assetSha256(ctx, "$BUNDLED_DIR/$n") }.getOrNull()
+            if (isLinuxInstalled(ctx, id) && (sha == null || installedBundledSha(ctx, id) == sha)) continue
             val stage = File(ctx.cacheDir, "drv-${System.nanoTime()}")
             try {
                 stage.mkdirs()
                 ctx.assets.open("$BUNDLED_DIR/$n").use { extractStream(it, true, stage) }
-                installLinux(ctx, stage, n.removeSuffix(".tzst"), forceId = id)?.let { added += it }
+                installLinux(ctx, stage, n.removeSuffix(".tzst"), forceId = id, bundledSha = sha)?.let { added += it }
                     ?: Log.w(TAG, "Turnip bawaan $n bukan driver Linux yang valid")
             } catch (e: Exception) {
                 Log.w(TAG, "Turnip bawaan $n gagal dipasang", e)
@@ -216,6 +219,19 @@ object VulkanDrivers {
         if (added.isNotEmpty()) Log.i(TAG, "Turnip bawaan terpasang: $added")
         return added
     }
+
+    private fun assetSha256(ctx: Context, path: String): String {
+        val md = java.security.MessageDigest.getInstance("SHA-256")
+        ctx.assets.open(path).use { s ->
+            val b = ByteArray(1 shl 16)
+            while (true) { val r = s.read(b); if (r < 0) break; md.update(b, 0, r) }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun installedBundledSha(ctx: Context, id: String): String? = runCatching {
+        JSONObject(File(File(linuxRoot(ctx), id), META).readText()).optString("bundledSha256", "").ifEmpty { null }
+    }.getOrNull()
 
     private fun safeDir(root: File, rel: String): File {
         val d = File(root, rel.trim().trim('/')).canonicalFile
@@ -263,7 +279,7 @@ object VulkanDrivers {
 
     // ------------------------------------------------------------------ Linux (glibc)
 
-    private fun installLinux(ctx: Context, dir: File, displayName: String, forceId: String? = null): String? {
+    private fun installLinux(ctx: Context, dir: File, displayName: String, forceId: String? = null, bundledSha: String? = null): String? {
         val so = dir.listFiles()?.firstOrNull { it.isFile && it.name.startsWith("libvulkan_freedreno") && it.name.endsWith(".so") } ?: return null
         if (!isAarch64Elf(so)) return null
         if (!containsAscii(so, "libc.so.6")) return null // build bionic = driver Android, bukan Linux
@@ -283,7 +299,8 @@ object VulkanDrivers {
             File(tmp, META).writeText(
                 JSONObject().put("kind", "linux-vulkan-icd").put("name", name)
                     .put("driverVersion", zipMeta?.optString("driverVersion", "").orEmpty())
-                    .put("libc", "glibc").put("importedAt", System.currentTimeMillis()).toString(2),
+                    .put("libc", "glibc").put("importedAt", System.currentTimeMillis())
+                    .apply { if (bundledSha != null) put("bundledSha256", bundledSha) }.toString(2),
             )
             val target = File(root, id)
             if (!tmp.renameTo(target)) throw IOException("tidak bisa memindahkan ke $target")
