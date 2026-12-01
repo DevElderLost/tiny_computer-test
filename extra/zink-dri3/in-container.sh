@@ -8,6 +8,8 @@ set -eu
 : "${MESA_REF:?}"
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
+# libwayland-egl-backend-dev: wajib untuk EGL dengan platform wayland (meson.build: dependency('wayland-egl-backend')); Turnip tidak
+# membangun EGL sehingga job turnip tidak membutuhkannya.
 # TIDAK memasang libxcb-keysyms1-dev (lihat turnip-mesa/in-container.sh): dependensi opsional yang menautkan library yang
 # tidak ada di rootfs Ubuntu. Tanpa LLVM: Zink tidak membutuhkannya.
 apt-get install -y -qq --no-install-recommends \
@@ -17,7 +19,7 @@ apt-get install -y -qq --no-install-recommends \
   libx11-dev libx11-xcb-dev libxext-dev libxfixes-dev libxdamage-dev libxrandr-dev libxxf86vm-dev \
   libxcb1-dev libxcb-glx0-dev libxcb-dri3-dev libxcb-present-dev libxcb-shm0-dev libxcb-sync-dev \
   libxcb-xfixes0-dev libxcb-randr0-dev libxshmfence-dev \
-  libwayland-dev wayland-protocols libvulkan-dev libglvnd-dev libffi-dev libxml2-dev
+  libwayland-dev libwayland-egl-backend-dev wayland-protocols libvulkan-dev libglvnd-dev libffi-dev libxml2-dev
 
 # wayland-scanner: sama seperti turnip-mesa/in-container.sh (scanner versi library sistem, tanpa validasi DTD).
 WAYLAND_SCANNER_REF=${WAYLAND_SCANNER_REF:-$(pkg-config --modversion wayland-client)}
