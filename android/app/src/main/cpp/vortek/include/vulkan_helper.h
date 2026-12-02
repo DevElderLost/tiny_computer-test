@@ -36,6 +36,7 @@ extern void checkFormatProperties(VkPhysicalDevice physicalDevice, VkFormat form
 extern void checkImageFormatProperties(VkFormat format, VkImageType type, VkImageTiling tiling, VkImageUsageFlags usage, VkImageCreateFlags flags, VkImageFormatProperties* imageFormatProperties, VkResult* result);
 extern void checkDeviceProperties(VkContext* context, VkPhysicalDeviceProperties* properties, void* pNext);
 extern void checkDeviceFeatures(VkPhysicalDeviceFeatures* features, void* pNext);
+extern bool vortekSpoofMultiViewport; /* true (bawaan) = laporkan multiViewport tersedia walau driver tidak punya; false = apa adanya */
 extern void destroyVkObject(VkObjectType type, VkDevice device, void* handle);
 
 #define VK_ENGINE_ID_UNKNOWN 0

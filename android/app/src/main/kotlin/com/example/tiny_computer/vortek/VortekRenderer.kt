@@ -20,7 +20,9 @@ import java.nio.ByteOrder
  * Vortek (dari Winlator): ICD Vulkan di guest (libvulkan_vortek.so, glibc) meneruskan perintah Vulkan lewat soket
  * unix `/tmp/.vortek/V0` ke renderer native di proses aplikasi (libvortekrenderer.so, bionic), yang menjalankannya di
  * driver Vulkan Android (Turnip lewat adrenotools, driver yang sama dengan compositor) dan menulis hasilnya ke
- * AHardwareBuffer window X++ ([NativeX11.nativeVortekWindowBuffer]). Hanya jalan dengan Display server X++.
+ * AHardwareBuffer window X++ ([NativeX11.nativeVortekWindowBuffer]). Di Xwayland (desktop/Wayland) window milik proses guest,
+ * jadi renderer menjadi klien X: AHardwareBuffer dialokasikan sendiri dan isinya disalin ke window dengan PutImage
+ * (vortek/src/xwayland_window.c). Mode dipilih oleh [ensureStarted].
  *
  * Nama field [Options] dan method callback dibaca native lewat nama (lihat vortek/src/vk_context.c): jangan diubah.
  */
@@ -43,11 +45,15 @@ class VortekRenderer private constructor(private val options: Options) {
     private external fun handleExtraDataRequest(contextPtr: Long, requestCode: Int, requestLength: Int): Boolean
 
     // ---- Callback dari native (nama dan signature dicari lewat GetMethodID) ----
-    private fun getWindowWidth(windowId: Int): Short = NativeX11.nativeVortekWindowWidth(XppHost.nativeHandle, windowId).toShort()
-    private fun getWindowHeight(windowId: Int): Short = NativeX11.nativeVortekWindowHeight(XppHost.nativeHandle, windowId).toShort()
+    private fun getWindowWidth(windowId: Int): Short =
+        (if (xwayland) xwWindowWidth(windowId) else NativeX11.nativeVortekWindowWidth(XppHost.nativeHandle, windowId)).toShort()
+    private fun getWindowHeight(windowId: Int): Short =
+        (if (xwayland) xwWindowHeight(windowId) else NativeX11.nativeVortekWindowHeight(XppHost.nativeHandle, windowId)).toShort()
     private fun getWindowHardwareBuffer(windowId: Int, bgra: Boolean): Long =
-        NativeX11.nativeVortekWindowBuffer(XppHost.nativeHandle, windowId, bgra)
-    private fun updateWindowContent(windowId: Int) = NativeX11.nativeVortekWindowUpdate(XppHost.nativeHandle, windowId)
+        if (xwayland) xwWindowBuffer(windowId, bgra) else NativeX11.nativeVortekWindowBuffer(XppHost.nativeHandle, windowId, bgra)
+    private fun updateWindowContent(windowId: Int) {
+        if (xwayland) xwWindowUpdate(windowId) else NativeX11.nativeVortekWindowUpdate(XppHost.nativeHandle, windowId)
+    }
 
     @Volatile private var server: LocalServerSocket? = null
     private val clients = HashSet<LocalSocket>()
@@ -139,6 +145,18 @@ class VortekRenderer private constructor(private val options: Options) {
 
         @JvmStatic private external fun vkGetDeviceExtensions(nativeLibraryDir: String, libvulkanPath: String?): Array<String>
 
+        // jembatan window Xwayland (vortek/src/xwayland_window.c) dan pengaturan fitur
+        @JvmStatic private external fun xwSetPath(path: String)
+        @JvmStatic private external fun xwWindowWidth(windowId: Int): Int
+        @JvmStatic private external fun xwWindowHeight(windowId: Int): Int
+        @JvmStatic private external fun xwWindowBuffer(windowId: Int, bgra: Boolean): Long
+        @JvmStatic private external fun xwWindowUpdate(windowId: Int)
+        @JvmStatic private external fun xwReset()
+        @JvmStatic private external fun setSpoofMultiViewport(enabled: Boolean)
+
+        /** true = window guest ada di Xwayland (jembatan klien X); false = server X++ di proses aplikasi. Dibaca tiap panggilan. */
+        @Volatile private var xwayland = false
+
         /**
          * Ekstensi device Vulkan milik driver host Vortek [driverId] (hasil impor Vortek; kosong/hilang = libvulkan sistem),
          * jadi daftarnya ikut berubah saat driver diganti. Kosong bila tidak terbaca. Lambat: panggil di thread latar.
@@ -211,9 +229,14 @@ class VortekRenderer private constructor(private val options: Options) {
             return o to key
         }
 
-        @Synchronized fun ensureStarted(ctx: Context): Boolean {
+        /** [xpp] = display server sesi ini X++ (jembatan buffer X++); false = Xwayland (jembatan klien X ke /tmp/.X11-unix/X4). */
+        @Synchronized fun ensureStarted(ctx: Context, xpp: Boolean = true): Boolean {
             return try {
                 installGuest(ctx)
+                if (xwayland == xpp) xwReset() // ganti jenis display server: buang buffer dan sambungan lama
+                xwayland = !xpp
+                if (!xpp) xwSetPath(XppHost.socketFile().absolutePath) // Xwayland memakai soket X4 yang sama
+                setSpoofMultiViewport(Cfg.vortekSpoofMultiViewport)
                 val (opts, driver) = buildOptions(ctx)
                 if (instance != null && startedDriver == driver) return true
                 instance?.stop()
@@ -229,6 +252,6 @@ class VortekRenderer private constructor(private val options: Options) {
             }
         }
 
-        @Synchronized fun stop() { instance?.stop(); instance = null; startedDriver = null }
+        @Synchronized fun stop() { instance?.stop(); instance = null; startedDriver = null; runCatching { xwReset() } }
     }
 }

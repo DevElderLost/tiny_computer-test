@@ -93,6 +93,12 @@ done:
     return stringArray;
 }
 
+JNIEXPORT void JNICALL
+Java_com_example_tiny_1computer_vortek_VortekRenderer_setSpoofMultiViewport(JNIEnv *env, jclass clazz, jboolean enabled) {
+    vortekSpoofMultiViewport = enabled == JNI_TRUE;
+    vortekLog("multiViewport spoof: %s", vortekSpoofMultiViewport ? "aktif" : "mati (fitur dilaporkan apa adanya)");
+}
+
 JNIEXPORT jlong JNICALL
 Java_com_example_tiny_1computer_vortek_VortekRenderer_createVkContext(JNIEnv *env,
                                                                                   jobject obj,

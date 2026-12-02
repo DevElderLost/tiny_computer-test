@@ -175,15 +175,13 @@ fun DriverGroup(xpp: Boolean, turnipOn: Boolean) {
     if (!turnipOn) return
 
     // ---- Vulkan guest: Turnip di kontainer ATAU Vortek (saling menggantikan)
-    val vortekOn = xpp && vortek
+    val vortekOn = vortek
     DeckGroup(stringResource(R.string.tc_gfx_vulkan_group), help = stringResource(R.string.tc_gfx_vulkan_hint)) {
-        if (xpp) {
-            DeckChoiceRow(
-                stringResource(R.string.tc_gfx_vulkan_renderer), stringResource(R.string.tc_vortek_hint),
-                listOf(false to stringResource(R.string.tc_gfx_vk_turnip), true to stringResource(R.string.tc_gfx_vk_vortek)),
-                vortek,
-            ) { vortek = it; Cfg.vortek = it }
-        }
+        DeckChoiceRow(
+            stringResource(R.string.tc_gfx_vulkan_renderer), stringResource(R.string.tc_vortek_hint),
+            listOf(false to stringResource(R.string.tc_gfx_vk_turnip), true to stringResource(R.string.tc_gfx_vk_vortek)),
+            vortek,
+        ) { vortek = it; Cfg.vortek = it }
         if (vortekOn) {
             DeckActionRow(
                 stringResource(R.string.tc_vortek_import), stringResource(R.string.tc_vortek_import_hint),
@@ -204,6 +202,10 @@ fun DriverGroup(xpp: Boolean, turnipOn: Boolean) {
                     VulkanDrivers.removeVortek(ctx, vortekCur); vortekSel = ""; Cfg.vortekExtensions = "all"; vortekList = VulkanDrivers.installedVortek(ctx)
                 }
             }
+            DeckSwitchRow(
+                stringResource(R.string.tc_vortek_mvp_title), stringResource(R.string.tc_vortek_mvp_hint),
+                Cfg.vortekSpoofMultiViewport,
+            ) { Cfg.vortekSpoofMultiViewport = it }
             VortekSettings(vortekCur)
         } else {
             // driver Vulkan Linux hanya berlaku bila Vortek tidak dipakai (Vortek mengganti ICD guest)

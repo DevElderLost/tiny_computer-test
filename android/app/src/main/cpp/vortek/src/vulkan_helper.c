@@ -447,6 +447,10 @@ void checkDeviceProperties(VkContext* context, VkPhysicalDeviceProperties* prope
     if (mapPlacedProperties) mapPlacedProperties->minPlacedMemoryMapAlignment = getpagesize();
 }
 
+/* DXVK mewajibkan multiViewport untuk D3D11. Bila build DXVK sudah menjadikannya opsional (dxvk-multiviewport-optional.patch),
+   matikan ini lewat pengaturan Vortek supaya fitur yang tidak dimiliki driver tidak diklaim. */
+bool vortekSpoofMultiViewport = true;
+
 void checkDeviceFeatures(VkPhysicalDeviceFeatures* features, void* pNext) {
     features->textureCompressionBC = VK_TRUE;
     features->depthClamp = VK_TRUE;
@@ -458,7 +462,7 @@ void checkDeviceFeatures(VkPhysicalDeviceFeatures* features, void* pNext) {
     features->shaderCullDistance = VK_TRUE;
     features->occlusionQueryPrecise = VK_TRUE;
     features->independentBlend = VK_TRUE;
-    features->multiViewport = VK_TRUE;
+    if (vortekSpoofMultiViewport) features->multiViewport = VK_TRUE;
     features->fullDrawIndexUint32 = VK_TRUE;
     features->logicOp = VK_TRUE;
     features->shaderImageGatherExtended = VK_TRUE;

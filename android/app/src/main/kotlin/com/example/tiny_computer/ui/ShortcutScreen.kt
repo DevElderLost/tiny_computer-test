@@ -756,8 +756,8 @@ private fun AppSettingsDialog(app: DesktopApps.App, onRemoved: () -> Unit, onSho
                                                 listOf(
                                                     ShortcutPrefs.DEFAULT to def,
                                                     ShortcutPrefs.VK_TURNIP to stringResource(R.string.tc_gfx_vk_turnip),
-                                                ) + (if (xpp) listOf(ShortcutPrefs.VK_VORTEK to stringResource(R.string.tc_gfx_vk_vortek)) else emptyList()),
-                                                if (!xpp && s.vulkanRenderer == ShortcutPrefs.VK_VORTEK) ShortcutPrefs.DEFAULT else s.vulkanRenderer,
+                                                ) + listOf(ShortcutPrefs.VK_VORTEK to stringResource(R.string.tc_gfx_vk_vortek)),
+                                                s.vulkanRenderer,
                                             ) { update(s.copy(vulkanRenderer = it)) }
                                             // driver Vulkan Linux hanya berlaku bila Vortek tidak dipakai (Vortek mengganti ICD guest)
                                             if (!vortekOn) {

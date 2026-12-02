@@ -238,8 +238,8 @@ object ShortcutPrefs {
     fun freedrenoVersion(id: String?): String = pickId(id?.let { get(it).freedrenoVersion }, Cfg.freedrenoGl)
     fun zinkCustom(id: String?): Boolean = id?.let { triState(get(it).zinkCustom) } ?: Cfg.zinkDri3
 
-    /** Vortek berlaku untuk aplikasi ini: hanya di X++ ([xpp]); pilihan Shortcut atau [Cfg.vortek]. */
-    fun vortekOn(id: String?, xpp: Boolean): Boolean = xpp && when (id?.let { get(it).vulkanRenderer }) {
+    /** Vortek berlaku untuk aplikasi ini: di X++ dan Xwayland ([xpp] hanya memilih jembatan window); pilihan Shortcut atau [Cfg.vortek]. */
+    fun vortekOn(id: String?, xpp: Boolean): Boolean = when (id?.let { get(it).vulkanRenderer }) {
         VK_VORTEK -> true
         VK_TURNIP -> false
         else -> Cfg.vortek

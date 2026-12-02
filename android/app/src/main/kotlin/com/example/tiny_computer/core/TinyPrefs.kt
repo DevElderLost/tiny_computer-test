@@ -130,7 +130,12 @@ object Cfg {
      * keduanya disembunyikan di Pengaturan; tanpa penjagaan ini sakelar yang tertinggal menyala (mis. setelah pindah
      * dari X++) tetap memasang ICD/libGL Vortek-Gladio ke guest yang tidak punya jembatannya (layar hitam).
      */
-    val vortekActive: Boolean get() = vortek && desktopXpp
+    val vortekActive: Boolean get() = vortek
+
+    /** Vortek melaporkan multiViewport tersedia (DXVK bawaan mewajibkannya). Matikan bila build DXVK sudah menjadikannya opsional. */
+    var vortekSpoofMultiViewport: Boolean
+        get() = TinyPrefs.getBool("vortekSpoofMultiViewport", true)
+        set(v) = TinyPrefs.setBool("vortekSpoofMultiViewport", v)
     val gladioActive: Boolean get() = gladio && desktopXpp
     /**
      * Driver OpenGL guest saat GPU (Turnip) menyala, seperti pilihan driver grafis Winlator-Ludashi:
