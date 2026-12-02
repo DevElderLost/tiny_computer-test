@@ -8,8 +8,9 @@
  * lagi saat vkCreateDevice (disableUnsupportedDeviceFeatures). Lapisan ini menirukan dua langkah yang sama:
  *
  *  - vkGetPhysicalDeviceFeatures / vkGetPhysicalDeviceFeatures2(KHR): fitur yang dipilih dilaporkan VK_TRUE.
- *  - vkCreateDevice: fitur terpilih yang diminta aplikasi tetapi TIDAK didukung driver asli dimatikan sebelum diteruskan,
- *    supaya driver tidak menjawab VK_ERROR_FEATURE_NOT_PRESENT. Fitur yang memang didukung driver tidak disentuh.
+ *  - vkCreateDevice: fitur inti yang diminta aplikasi tetapi TIDAK didukung driver asli dimatikan sebelum diteruskan,
+ *    supaya driver tidak menjawab VK_ERROR_FEATURE_NOT_PRESENT (sama dengan disableUnsupportedDeviceFeatures milik
+ *    Vortek). Fitur yang memang didukung driver tidak disentuh.
  *
  * Risiko: aplikasi yang benar-benar memakai banyak viewport sekaligus (viewport array / shaderOutputViewportIndex)
  * bisa salah gambar. Game D3D11 biasa memakai satu viewport, jadi umumnya aman.
@@ -19,6 +20,9 @@
  *   none / 0            lapisan meneruskan semuanya apa adanya
  *   all                 semua fitur yang dipaksa Vortek (lihat k_feats di bawah)
  *   a,b,c               daftar nama VkPhysicalDeviceFeatures dipisah koma, mis. multiViewport,logicOp
+ *
+ * Env TINY_VK_FEATURES_DEBUG=1: catat ke stderr fitur inti yang dibuang, daftar ekstensi device yang diminta, tipe struktur
+ * di rantai pNext, dan hasil vkCreateDevice (untuk mencari penyebab VK_ERROR_FEATURE_NOT_PRESENT).
  *
  * Dibangun oleh extra/vkfeatures/build.sh; Launcher mengaktifkannya lewat VK_INSTANCE_LAYERS + VK_LAYER_PATH.
  */
@@ -47,10 +51,13 @@ static const struct feat k_feats[] = {
 #define NFEAT (sizeof(k_feats) / sizeof(k_feats[0]))
 static unsigned char g_on[NFEAT];       /* 1 = fitur ini dilaporkan palsu */
 static int g_any;
+static int g_debug;                     /* TINY_VK_FEATURES_DEBUG=1 */
 
 static void read_env(void) {
     memset(g_on, 0, sizeof(g_on));
     g_any = 0;
+    const char *dbg = getenv("TINY_VK_FEATURES_DEBUG");
+    g_debug = dbg && *dbg && *dbg != '0';
     const char *e = getenv("TINY_VK_SPOOF_FEATURES");
     if (!e || !*e) e = "multiViewport";
     if (!strcmp(e, "none") || !strcmp(e, "0")) return;
@@ -74,12 +81,43 @@ static void spoof_features(VkPhysicalDeviceFeatures *f) {
     for (size_t i = 0; i < NFEAT; i++) if (g_on[i]) *slot(f, i) = VK_TRUE;
 }
 
-/* matikan fitur palsu yang diminta aplikasi tetapi tidak dimiliki driver asli [real] */
+/* nama semua fitur inti Vulkan 1.0, urutan sama dengan VkPhysicalDeviceFeatures (untuk log debug) */
+static const char *const k_all_names[] = {
+    "robustBufferAccess", "fullDrawIndexUint32", "imageCubeArray", "independentBlend", "geometryShader",
+    "tessellationShader", "sampleRateShading", "dualSrcBlend", "logicOp", "multiDrawIndirect",
+    "drawIndirectFirstInstance", "depthClamp", "depthBiasClamp", "fillModeNonSolid", "depthBounds", "wideLines",
+    "largePoints", "alphaToOne", "multiViewport", "samplerAnisotropy", "textureCompressionETC2",
+    "textureCompressionASTC_LDR", "textureCompressionBC", "occlusionQueryPrecise", "pipelineStatisticsQuery",
+    "vertexPipelineStoresAndAtomics", "fragmentStoresAndAtomics", "shaderTessellationAndGeometryPointSize",
+    "shaderImageGatherExtended", "shaderStorageImageExtendedFormats", "shaderStorageImageMultisample",
+    "shaderStorageImageReadWithoutFormat", "shaderStorageImageWriteWithoutFormat",
+    "shaderUniformBufferArrayDynamicIndexing", "shaderSampledImageArrayDynamicIndexing",
+    "shaderStorageBufferArrayDynamicIndexing", "shaderStorageImageArrayDynamicIndexing", "shaderClipDistance",
+    "shaderCullDistance", "shaderFloat64", "shaderInt64", "shaderInt16", "shaderResourceResidency",
+    "shaderResourceMinLod", "sparseBinding", "sparseResidencyBuffer", "sparseResidencyImage2D",
+    "sparseResidencyImage3D", "sparseResidency2Samples", "sparseResidency4Samples", "sparseResidency8Samples",
+    "sparseResidency16Samples", "sparseResidencyAliased", "variableMultisampleRate", "inheritedQueries",
+};
+#define NALL (sizeof(VkPhysicalDeviceFeatures) / sizeof(VkBool32))
+_Static_assert(sizeof(k_all_names) / sizeof(k_all_names[0]) == NALL, "k_all_names harus sama dengan jumlah fitur inti");
+
+/* matikan fitur inti yang diminta aplikasi tetapi tidak dimiliki driver asli [real] (semua, bukan hanya yang dipalsukan) */
 static void strip_unsupported(VkPhysicalDeviceFeatures *want, const VkPhysicalDeviceFeatures *real) {
-    for (size_t i = 0; i < NFEAT; i++) {
-        if (!g_on[i]) continue;
-        if (*slot(want, i) && !*slot((VkPhysicalDeviceFeatures *)real, i)) *slot(want, i) = VK_FALSE;
+    VkBool32 *w = (VkBool32 *)want;
+    const VkBool32 *r = (const VkBool32 *)real;
+    for (size_t i = 0; i < NALL; i++) {
+        if (!w[i] || r[i]) continue;
+        w[i] = VK_FALSE;
+        if (g_debug) fprintf(stderr, "[tiny_features] fitur dibuang (driver tidak punya): %s\n", k_all_names[i]);
     }
+}
+
+static void debug_create(const VkDeviceCreateInfo *ci) {
+    fprintf(stderr, "[tiny_features] vkCreateDevice: %u ekstensi diminta:", ci->enabledExtensionCount);
+    for (uint32_t i = 0; i < ci->enabledExtensionCount; i++) fprintf(stderr, " %s", ci->ppEnabledExtensionNames[i]);
+    fprintf(stderr, "\n[tiny_features] rantai pNext (sType):");
+    for (const VkBaseInStructure *p = (const VkBaseInStructure *)ci->pNext; p; p = p->pNext) fprintf(stderr, " %d", (int)p->sType);
+    fprintf(stderr, "\n");
 }
 
 /* ---- dispatch per instance / device, dicari lewat kunci dispatch (kata pertama handle) ---- */
@@ -218,8 +256,10 @@ static VKAPI_ATTR VkResult VKAPI_CALL tiny_CreateDevice(VkPhysicalDevice pd, con
         }
     }
 
+    if (g_debug) debug_create(ci);
     VkResult r = next_create(pd, &ci2, cb, out);
     if (f2) f2->features = f2_saved;
+    if (g_debug) fprintf(stderr, "[tiny_features] vkCreateDevice -> %d\n", (int)r);
     if (r != VK_SUCCESS) return r;
 
     struct dev *d = calloc(1, sizeof(*d));
