@@ -9,6 +9,16 @@
  *    host pointer, AHB) tidak dihitung.
  *
  * Batas dibaca dari env TINY_VK_MEM_LIMIT_MB (MiB). Kosong/0 = lapisan meneruskan semuanya apa adanya.
+ * TINY_VK_MEM_LIMIT_DEBUG=1 mencatat ke stderr (log Wine/DXVK ikut menangkapnya): heap yang dipotong, alokasi yang ditolak,
+ * dan sisa hitungan yang dibersihkan saat vkDestroyDevice.
+ *
+ * Dua perbaikan (DXVK di Turnip kontainer macet / kehabisan memori padahal heap cukup):
+ *  - VK_EXT_memory_budget: heapBudget dulu diisi SISA (batas - terpakai) sementara heapUsage ikut diisi terpakai, sehingga
+ *    aplikasi yang menghitung budget - usage (DXVK) mengurangi pemakaian dua kali dan mengira memori habis di separuh batas.
+ *    Sekarang heapBudget = total yang boleh dipakai proses (maksimum batas) dan heapUsage = yang sudah dipakai, sesuai spesifikasi.
+ *  - Hitungan g_used per device: alokasi yang tidak di-vkFreeMemory sebelum vkDestroyDevice (dibebaskan driver secara implisit)
+ *    dulu tetap dihitung selamanya. Game yang membuat lalu menghapus device D3D11 lebih dari sekali (DXVK dibuat ulang)
+ *    kehilangan jatah memori di device berikutnya. Sekarang sisa hitungan device dibersihkan saat vkDestroyDevice.
  * Dibangun oleh extra/vkmemlimit/build.sh; Launcher mengaktifkannya lewat VK_INSTANCE_LAYERS + VK_LAYER_PATH.
  */
 #define _GNU_SOURCE
@@ -65,15 +75,15 @@ static struct dev *dev_find(void *key) {
 }
 
 /* ---- tabel ukuran alokasi (handle -> byte) supaya vkFreeMemory tahu berapa yang dilepas ---- */
-struct node { uint64_t h; uint64_t size; struct node *next; };
+struct node { uint64_t h; uint64_t size; void *dev; struct node *next; };
 #define NB 4096
 static struct node *g_tab[NB];
 static unsigned bucket(uint64_t h) { h ^= h >> 33; h *= 0xff51afd7ed558ccdULL; h ^= h >> 33; return (unsigned)(h % NB); }
 
-static void tab_put(uint64_t h, uint64_t size) {
+static void tab_put(uint64_t h, uint64_t size, void *dev) {
     struct node *n = malloc(sizeof(*n));
     if (!n) return;
-    n->h = h; n->size = size;
+    n->h = h; n->size = size; n->dev = dev;
     unsigned b = bucket(h);
     n->next = g_tab[b]; g_tab[b] = n;
 }
@@ -88,7 +98,26 @@ static uint64_t tab_take(uint64_t h) {
     return 0;
 }
 
+/* buang semua catatan milik device [dev] dan kembalikan jumlah byte-nya (dipanggil dengan g_lock dipegang) */
+static uint64_t tab_sweep_device(void *dev) {
+    uint64_t total = 0;
+    for (unsigned b = 0; b < NB; b++) {
+        for (struct node **pp = &g_tab[b]; *pp;) {
+            struct node *n = *pp;
+            if (n->dev != dev) { pp = &n->next; continue; }
+            total += n->size;
+            *pp = n->next;
+            free(n);
+        }
+    }
+    return total;
+}
+
+static int g_debug;               /* TINY_VK_MEM_LIMIT_DEBUG=1 */
+
 static void read_limit(void) {
+    const char *dbg = getenv("TINY_VK_MEM_LIMIT_DEBUG");
+    g_debug = dbg && *dbg && *dbg != '0';
     const char *e = getenv("TINY_VK_MEM_LIMIT_MB");
     long long mb = e ? atoll(e) : 0;
     g_limit = mb > 0 ? (uint64_t)mb * 1048576ULL : 0;
@@ -98,7 +127,11 @@ static void read_limit(void) {
 static void clamp_props(VkPhysicalDeviceMemoryProperties *p) {
     if (!g_limit) return;
     for (uint32_t i = 0; i < p->memoryHeapCount; i++)
-        if (p->memoryHeaps[i].size > g_limit) p->memoryHeaps[i].size = g_limit;
+        if (p->memoryHeaps[i].size > g_limit) {
+            if (g_debug) fprintf(stderr, "[tiny_memlimit] heap %u dipotong %llu MiB -> %llu MiB\n", i,
+                                 (unsigned long long)(p->memoryHeaps[i].size >> 20), (unsigned long long)(g_limit >> 20));
+            p->memoryHeaps[i].size = g_limit;
+        }
 }
 
 static void clamp_budget(VkPhysicalDeviceMemoryProperties2 *p2) {
@@ -108,11 +141,17 @@ static void clamp_budget(VkPhysicalDeviceMemoryProperties2 *p2) {
         if (s->sType != VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT) continue;
         VkPhysicalDeviceMemoryBudgetPropertiesEXT *b = (VkPhysicalDeviceMemoryBudgetPropertiesEXT *)s;
         pthread_mutex_lock(&g_lock);
-        uint64_t left = g_limit > g_used ? g_limit - g_used : 0;
+        const uint64_t used = g_used;
         pthread_mutex_unlock(&g_lock);
         for (uint32_t i = 0; i < p2->memoryProperties.memoryHeapCount; i++) {
-            if (b->heapBudget[i] > left) b->heapBudget[i] = left;
-            if (b->heapUsage[i] > g_used) b->heapUsage[i] = g_used;
+            /* heapBudget = TOTAL yang boleh dipakai proses ini (bukan sisa), heapUsage = yang sudah dipakai: aplikasi
+             * menghitung budget - usage sendiri, jadi mengurangkan pemakaian di budget membuatnya terhitung dua kali. */
+            const uint64_t cap = p2->memoryProperties.memoryHeaps[i].size;     /* sudah dipotong ke batas */
+            if (b->heapBudget[i] > cap) b->heapBudget[i] = cap;
+            uint64_t usage = b->heapUsage[i];
+            if (usage < used) usage = used;                                   /* hitungan lapisan ini minimal */
+            if (usage > b->heapBudget[i]) usage = b->heapBudget[i];
+            b->heapUsage[i] = usage;
         }
     }
 }
@@ -155,7 +194,11 @@ static VKAPI_ATTR VkResult VKAPI_CALL tiny_AllocateMemory(VkDevice device, const
     const uint64_t size = info->allocationSize;
     pthread_mutex_lock(&g_lock);
     if (g_used + size > g_limit) {
+        const uint64_t used_now = g_used;
         pthread_mutex_unlock(&g_lock);
+        if (g_debug)
+            fprintf(stderr, "[tiny_memlimit] vkAllocateMemory %llu MiB DITOLAK (terpakai %llu MiB, batas %llu MiB)\n",
+                    (unsigned long long)(size >> 20), (unsigned long long)(used_now >> 20), (unsigned long long)(g_limit >> 20));
         return VK_ERROR_OUT_OF_DEVICE_MEMORY;
     }
     g_used += size;                      /* dipesan sebelum panggilan, supaya dua thread tidak sama-sama lolos */
@@ -164,7 +207,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL tiny_AllocateMemory(VkDevice device, const
     VkResult r = d->alloc(device, info, cb, mem);
 
     pthread_mutex_lock(&g_lock);
-    if (r == VK_SUCCESS) tab_put((uint64_t)(uintptr_t)*mem, size);
+    if (r == VK_SUCCESS) tab_put((uint64_t)(uintptr_t)*mem, size, key_of(device));
     else g_used -= size;
     pthread_mutex_unlock(&g_lock);
     return r;
@@ -262,7 +305,14 @@ static VKAPI_ATTR void VKAPI_CALL tiny_DestroyDevice(VkDevice device, const VkAl
     pthread_mutex_lock(&g_lock);
     for (struct dev **pp = &g_devs; *pp; pp = &(*pp)->next)
         if ((*pp)->key == key) { struct dev *dead = *pp; *pp = dead->next; free(dead); break; }
+    /* alokasi yang tidak di-vkFreeMemory sebelum device dihapus dibebaskan driver secara implisit: lepaskan jatahnya */
+    const uint64_t leaked = tab_sweep_device(key);
+    g_used = leaked <= g_used ? g_used - leaked : 0;
+    const uint64_t used_after = g_used;
     pthread_mutex_unlock(&g_lock);
+    if (g_debug && g_limit)
+        fprintf(stderr, "[tiny_memlimit] vkDestroyDevice: sisa hitungan %llu MiB dilepas, terpakai kini %llu MiB\n",
+                (unsigned long long)(leaked >> 20), (unsigned long long)(used_after >> 20));
     if (next) next(device, cb);
 }
 
