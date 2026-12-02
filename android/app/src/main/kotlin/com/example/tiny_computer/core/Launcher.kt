@@ -839,7 +839,12 @@ $data/bin/virgl_test_server ${Cfg.defaultVirglCommand}""".trimIndent(),
             // jatuh ke llvmpipe. Variabel ini melewati DRI3Open (platform_x11.c) dan Kopper tetap memakai WSI DRI3.
             // Zink custom (extra/zink-dri3) sudah menoleransi DRI3Open yang ditolak (EGL di platform_x11.c), jadi override ini
             // hanya dipasang bila Zink rootfs yang dipakai atau server tidak punya DRI3 (Xwayland biasa / X++).
-            if (!(ZinkDri3.inUse(ctx) && dri3XwaylandActive() && !Cfg.desktopXpp)) extraOpt.append("LIBGL_KOPPER_DRI2=true ")
+            // Selalu dipasang, juga untuk Zink custom + Xwayland DRI3: server sengaja menolak DRI3Open (tanpa DRM), dan EGL milik
+            // Wine/Qt memanggilnya di dri2_initialize_x11(). Tanpa variabel ini Mesa-EGL mencetak "DRI3 error: Could not get DRI3
+            // device" lalu gagal/jatuh ke software bila EGL yang termuat bukan hasil zink-dri3.patch (mis. LD_LIBRARY_PATH tidak
+            // sampai ke proses Wine atau glvnd memilih libEGL_mesa rootfs). Dengan variabel ini DRI3Open dilewati dan Kopper tetap
+            // memakai WSI DRI3, jadi tidak ada ruginya pada EGL hasil patch.
+            extraOpt.append("LIBGL_KOPPER_DRI2=true ")
             // X++ (Display server) tidak punya DRI3 yang bisa dipakai Mesa biasa: selalu WSI software, GPU tetap merender
             if (!Cfg.dri3 || Cfg.desktopXpp) extraOpt.append("MESA_VK_WSI_DEBUG=sw ")
         }

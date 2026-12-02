@@ -585,8 +585,8 @@ fi
                 // lihat alasan di Launcher.guestSpec: Xwayland tanpa DRI3
                 // LIBGL_KOPPER_DRI2: EGL di atas X11 butuh ini agar tidak jatuh ke llvmpipe saat DRI3Open ditolak. Tidak
                 // perlu pada Zink custom (extra/zink-dri3) bila server benar-benar punya DRI3 (Xwayland hasil patch).
-                if (!(ZinkDri3.inUse(ctx, app.id, xpp) && ShortcutPrefs.dri3(id) && Launcher.dri3XwaylandActive() && !xpp))
-                    sb.append("export LIBGL_KOPPER_DRI2=true\n")
+                // selalu dipasang (lihat alasan di Launcher.guestSpec): DRI3Open ditolak server, EGL Wine/Qt harus melewatinya
+                sb.append("export LIBGL_KOPPER_DRI2=true\n")
                 // X++ tidak punya DRI3 yang bisa dipakai Mesa biasa: WSI software (GPU merender, PutImage menampilkan)
                 if (!ShortcutPrefs.dri3(id) || xpp) sb.append("export MESA_VK_WSI_DEBUG=sw\n")
             }
