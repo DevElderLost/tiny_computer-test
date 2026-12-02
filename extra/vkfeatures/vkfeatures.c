@@ -25,9 +25,10 @@
  *  - Struktur fitur ekstensi di rantai pNext vkCreateDevice (Vulkan11/12/13Features, PresentWait, SwapchainMaintenance1, ...)
  *    dibandingkan dengan nilai asli driver; bit yang diminta tetapi tidak didukung dimatikan (lalu dipulihkan setelah
  *    panggilan). Ukuran struktur diketahui dari jawaban driver sendiri, jadi tanpa tabel ukuran.
- *  - vkEnumerateDeviceExtensionProperties menyembunyikan ekstensi WSI yang tidak ada di Vortek (yang bekerja dengan DXVK):
- *    VK_KHR_present_id, VK_KHR_present_wait, VK_EXT_swapchain_maintenance1, VK_EXT_hdr_metadata. DXVK tetap jalan tanpanya
- *    (hanya pacing frame / HDR). Ganti daftar dengan env TINY_VK_HIDE_EXTENSIONS (a,b,c); none / 0 = jangan sembunyikan.
+ *  - vkEnumerateDeviceExtensionProperties bisa menyembunyikan ekstensi device tertentu lewat env TINY_VK_HIDE_EXTENSIONS
+ *    (a,b,c). Bawaan: tidak ada yang disembunyikan. Di Adreno 610 terbukti tidak perlu menyembunyikan ekstensi WSI
+ *    (VK_KHR_present_id, VK_KHR_present_wait, VK_EXT_swapchain_maintenance1, VK_EXT_hdr_metadata): DXVK jalan dengan semuanya
+ *    aktif, jadi frame pacing dan HDR DXVK tetap tersedia. Dipakai bila suatu GPU menolak ekstensi tertentu.
  *
  * Env TINY_VK_FEATURES_DEBUG=1: catat ke stderr fitur inti yang dibuang, daftar ekstensi device yang diminta, tipe struktur
  * di rantai pNext, dan hasil vkCreateDevice (untuk mencari penyebab VK_ERROR_FEATURE_NOT_PRESENT).
@@ -60,7 +61,6 @@ static const struct feat k_feats[] = {
 static unsigned char g_on[NFEAT];       /* 1 = fitur ini dilaporkan palsu */
 static int g_any;
 static int g_debug;                     /* TINY_VK_FEATURES_DEBUG=1 */
-#define HIDE_DEFAULT "VK_KHR_present_id,VK_KHR_present_wait,VK_EXT_swapchain_maintenance1,VK_EXT_hdr_metadata"
 static char g_hide_buf[512];            /* salinan env, dipotong in-place per koma */
 static const char *g_hide[24];          /* ekstensi device yang disembunyikan */
 static int g_nhide;
@@ -72,8 +72,7 @@ static void read_env(void) {
     g_debug = dbg && *dbg && *dbg != '0';
     g_nhide = 0;
     const char *hide = getenv("TINY_VK_HIDE_EXTENSIONS");
-    if (!hide || !*hide) hide = HIDE_DEFAULT;
-    if (strcmp(hide, "none") && strcmp(hide, "0")) {
+    if (hide && *hide && strcmp(hide, "none") && strcmp(hide, "0")) {
         snprintf(g_hide_buf, sizeof(g_hide_buf), "%s", hide);
         for (char *save = NULL, *tok = strtok_r(g_hide_buf, ", ", &save); tok && g_nhide < 24; tok = strtok_r(NULL, ", ", &save))
             g_hide[g_nhide++] = tok;
