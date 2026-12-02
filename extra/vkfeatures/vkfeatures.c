@@ -21,6 +21,14 @@
  *   all                 semua fitur yang dipaksa Vortek (lihat k_feats di bawah)
  *   a,b,c               daftar nama VkPhysicalDeviceFeatures dipisah koma, mis. multiViewport,logicOp
  *
+ * Dua tambahan untuk VK_ERROR_FEATURE_NOT_PRESENT saat DXVK membuat device di Turnip Linux (Mesa WSI):
+ *  - Struktur fitur ekstensi di rantai pNext vkCreateDevice (Vulkan11/12/13Features, PresentWait, SwapchainMaintenance1, ...)
+ *    dibandingkan dengan nilai asli driver; bit yang diminta tetapi tidak didukung dimatikan (lalu dipulihkan setelah
+ *    panggilan). Ukuran struktur diketahui dari jawaban driver sendiri, jadi tanpa tabel ukuran.
+ *  - vkEnumerateDeviceExtensionProperties menyembunyikan ekstensi WSI yang tidak ada di Vortek (yang bekerja dengan DXVK):
+ *    VK_KHR_present_id, VK_KHR_present_wait, VK_EXT_swapchain_maintenance1, VK_EXT_hdr_metadata. DXVK tetap jalan tanpanya
+ *    (hanya pacing frame / HDR). Ganti daftar dengan env TINY_VK_HIDE_EXTENSIONS (a,b,c); none / 0 = jangan sembunyikan.
+ *
  * Env TINY_VK_FEATURES_DEBUG=1: catat ke stderr fitur inti yang dibuang, daftar ekstensi device yang diminta, tipe struktur
  * di rantai pNext, dan hasil vkCreateDevice (untuk mencari penyebab VK_ERROR_FEATURE_NOT_PRESENT).
  *
@@ -52,12 +60,24 @@ static const struct feat k_feats[] = {
 static unsigned char g_on[NFEAT];       /* 1 = fitur ini dilaporkan palsu */
 static int g_any;
 static int g_debug;                     /* TINY_VK_FEATURES_DEBUG=1 */
+#define HIDE_DEFAULT "VK_KHR_present_id,VK_KHR_present_wait,VK_EXT_swapchain_maintenance1,VK_EXT_hdr_metadata"
+static char g_hide_buf[512];            /* salinan env, dipotong in-place per koma */
+static const char *g_hide[24];          /* ekstensi device yang disembunyikan */
+static int g_nhide;
 
 static void read_env(void) {
     memset(g_on, 0, sizeof(g_on));
     g_any = 0;
     const char *dbg = getenv("TINY_VK_FEATURES_DEBUG");
     g_debug = dbg && *dbg && *dbg != '0';
+    g_nhide = 0;
+    const char *hide = getenv("TINY_VK_HIDE_EXTENSIONS");
+    if (!hide || !*hide) hide = HIDE_DEFAULT;
+    if (strcmp(hide, "none") && strcmp(hide, "0")) {
+        snprintf(g_hide_buf, sizeof(g_hide_buf), "%s", hide);
+        for (char *save = NULL, *tok = strtok_r(g_hide_buf, ", ", &save); tok && g_nhide < 24; tok = strtok_r(NULL, ", ", &save))
+            g_hide[g_nhide++] = tok;
+    }
     const char *e = getenv("TINY_VK_SPOOF_FEATURES");
     if (!e || !*e) e = "multiViewport";
     if (!strcmp(e, "none") || !strcmp(e, "0")) return;
@@ -128,6 +148,7 @@ struct inst {
     PFN_vkDestroyInstance destroy;
     PFN_vkGetPhysicalDeviceFeatures gpdf;
     PFN_vkGetPhysicalDeviceFeatures2 gpdf2;
+    PFN_vkEnumerateDeviceExtensionProperties eep;
     struct inst *next;
 };
 struct dev {
@@ -156,6 +177,107 @@ static struct dev *dev_find(void *key) {
     while (d && d->key != key) d = d->next;
     pthread_mutex_unlock(&g_lock);
     return d;
+}
+
+/* ---- struktur fitur di rantai pNext vkCreateDevice: bit yang diminta tetapi tidak dimiliki driver dimatikan ---- */
+#define MAXS 48                         /* struktur pNext yang diperiksa */
+#define MAXW 64                         /* kata VkBool32 per struktur (Vulkan12Features terbesar, ~47) */
+#define SCR (16 + 4 * MAXW)             /* header VkBaseOutStructure (16 byte) + kata */
+struct fixup { uint32_t *words; uint32_t n; uint32_t orig[MAXW]; };
+
+/*
+ * Tiap struktur aplikasi disalin ke penampung berisi 0xFF, rantai penampung dikirim ke vkGetPhysicalDeviceFeatures2 driver
+ * (di bawah lapisan ini, jadi nilai asli). Kata yang ditulis driver = ukuran struktur; kata yang tetap 0xFFFFFFFF bukan
+ * miliknya (VkBool32 hanya 0/1). Struktur yang sama sekali tidak ditulis = tidak dikenal driver (hanya dicatat).
+ * Mengembalikan jumlah fixup yang harus dipulihkan setelah vkCreateDevice.
+ */
+static int strip_pnext(VkPhysicalDevice pd, struct inst *in, const VkDeviceCreateInfo *ci, struct fixup *fx) {
+    if (!in->gpdf2) return 0;
+    VkBaseOutStructure *app[MAXS];
+    int na = 0, nfx = 0;
+    for (VkBaseOutStructure *s = (VkBaseOutStructure *)ci->pNext; s && na < MAXS; s = s->pNext) {
+        if (s->sType == VK_STRUCTURE_TYPE_LOADER_DEVICE_CREATE_INFO || s->sType == VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2)
+            continue;
+        app[na++] = s;
+    }
+    if (!na) return 0;
+    unsigned char (*scr)[SCR] = malloc((size_t)na * SCR);
+    if (!scr) return 0;
+    memset(scr, 0xFF, (size_t)na * SCR);
+    for (int i = 0; i < na; i++) {
+        VkBaseOutStructure *h = (VkBaseOutStructure *)scr[i];
+        h->sType = app[i]->sType;
+        h->pNext = i + 1 < na ? (VkBaseOutStructure *)scr[i + 1] : NULL;
+    }
+    VkPhysicalDeviceFeatures2 q;
+    memset(&q, 0, sizeof(q));
+    q.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+    q.pNext = scr[0];
+    in->gpdf2(pd, &q);
+
+    for (int i = 0; i < na; i++) {
+        const uint32_t *real = (const uint32_t *)(scr[i] + 16);
+        uint32_t n = 0;
+        while (n < MAXW && real[n] != 0xFFFFFFFFu) n++;
+        uint32_t *want = (uint32_t *)((unsigned char *)app[i] + 16);
+        if (!n) {
+            if (g_debug) fprintf(stderr, "[tiny_features] pNext sType=%d: tidak dikenal driver (tidak diubah)\n", (int)app[i]->sType);
+            continue;
+        }
+        struct fixup *f = NULL;
+        for (uint32_t w = 0; w < n; w++) {
+            if (!want[w] || real[w]) continue;
+            if (!f) {
+                f = &fx[nfx++];
+                f->words = want;
+                f->n = n;
+                memcpy(f->orig, want, (size_t)n * sizeof(uint32_t));
+            }
+            want[w] = 0;
+            if (g_debug) fprintf(stderr, "[tiny_features] pNext sType=%d kata[%u]: diminta=1, driver=0 -> dibuang\n", (int)app[i]->sType, w);
+        }
+    }
+    free(scr);
+    return nfx;
+}
+
+/* ---- ekstensi device yang disembunyikan ---- */
+static int is_hidden(const char *name) {
+    for (int i = 0; i < g_nhide; i++) if (!strcmp(name, g_hide[i])) return 1;
+    return 0;
+}
+
+static VKAPI_ATTR VkResult VKAPI_CALL tiny_EnumerateDeviceExtensionProperties(VkPhysicalDevice pd, const char *layer,
+                                                                              uint32_t *count, VkExtensionProperties *props) {
+    struct inst *i = inst_find(key_of(pd));
+    if (!i || !i->eep) return VK_ERROR_INITIALIZATION_FAILED;
+    if (layer || !g_nhide) return i->eep(pd, layer, count, props);
+    uint32_t n = 0;
+    VkResult r = i->eep(pd, NULL, &n, NULL);
+    if (r != VK_SUCCESS) return r;
+    VkExtensionProperties *all = malloc((n ? n : 1) * sizeof(*all));
+    if (!all) return i->eep(pd, layer, count, props);
+    r = i->eep(pd, NULL, &n, all);
+    if (r != VK_SUCCESS && r != VK_INCOMPLETE) { free(all); return r; }
+    uint32_t m = 0;
+    for (uint32_t k = 0; k < n; k++) {
+        if (is_hidden(all[k].extensionName)) {
+            if (g_debug && props) fprintf(stderr, "[tiny_features] ekstensi device disembunyikan: %s\n", all[k].extensionName);
+            continue;
+        }
+        all[m++] = all[k];
+    }
+    VkResult res = VK_SUCCESS;
+    if (!props) {
+        *count = m;
+    } else {
+        uint32_t c = *count < m ? *count : m;
+        memcpy(props, all, (size_t)c * sizeof(*all));
+        if (c < m) res = VK_INCOMPLETE;
+        *count = c;
+    }
+    free(all);
+    return res;
 }
 
 /* ---- fitur dilaporkan palsu ---- */
@@ -200,6 +322,7 @@ static VKAPI_ATTR VkResult VKAPI_CALL tiny_CreateInstance(const VkInstanceCreate
     i->gpdf = (PFN_vkGetPhysicalDeviceFeatures)next_gipa(*out, "vkGetPhysicalDeviceFeatures");
     i->gpdf2 = (PFN_vkGetPhysicalDeviceFeatures2)next_gipa(*out, "vkGetPhysicalDeviceFeatures2");
     if (!i->gpdf2) i->gpdf2 = (PFN_vkGetPhysicalDeviceFeatures2)next_gipa(*out, "vkGetPhysicalDeviceFeatures2KHR");
+    i->eep = (PFN_vkEnumerateDeviceExtensionProperties)next_gipa(*out, "vkEnumerateDeviceExtensionProperties");
     pthread_mutex_lock(&g_lock);
     read_env();
     i->next = g_insts; g_insts = i;
@@ -256,9 +379,12 @@ static VKAPI_ATTR VkResult VKAPI_CALL tiny_CreateDevice(VkPhysicalDevice pd, con
         }
     }
 
+    struct fixup fx[MAXS];
+    int nfx = (g_any && in) ? strip_pnext(pd, in, ci, fx) : 0;
     if (g_debug) debug_create(ci);
     VkResult r = next_create(pd, &ci2, cb, out);
     if (f2) f2->features = f2_saved;
+    for (int k = 0; k < nfx; k++) memcpy(fx[k].words, fx[k].orig, (size_t)fx[k].n * sizeof(uint32_t));
     if (g_debug) fprintf(stderr, "[tiny_features] vkCreateDevice -> %d\n", (int)r);
     if (r != VK_SUCCESS) return r;
 
@@ -302,6 +428,8 @@ static VKAPI_ATTR PFN_vkVoidFunction VKAPI_CALL tiny_GetInstanceProcAddr(VkInsta
     struct inst *i = inst_find(key_of(instance));
     if (!i || !i->gipa) return NULL;
     /* fungsi fitur hanya ditawarkan bila ada di bawah kita (instance Vulkan 1.0 tidak punya Features2) */
+    if (!strcmp(name, "vkEnumerateDeviceExtensionProperties"))
+        return i->eep ? (PFN_vkVoidFunction)tiny_EnumerateDeviceExtensionProperties : NULL;
     if (!strcmp(name, "vkGetPhysicalDeviceFeatures")) return i->gpdf ? (PFN_vkVoidFunction)tiny_GetPhysicalDeviceFeatures : NULL;
     if (!strcmp(name, "vkGetPhysicalDeviceFeatures2") || !strcmp(name, "vkGetPhysicalDeviceFeatures2KHR"))
         return i->gpdf2 ? (PFN_vkVoidFunction)tiny_GetPhysicalDeviceFeatures2 : NULL;
