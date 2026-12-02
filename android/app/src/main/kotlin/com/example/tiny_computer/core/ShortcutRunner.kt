@@ -605,6 +605,9 @@ fi
         DisplayXLayer.shellExports(
             xpp, ShortcutPrefs.xppBackend(id), ShortcutPrefs.presentMode(id), ShortcutPrefs.xppDisplayXPlus(id), ShortcutPrefs.xppSurfaceFormat(id),
         )?.let { sb.append(it) }
+        // VK_LAYER_TINY_features: multiViewport untuk DXVK di Turnip Adreno 610. Ditambahkan setelah memlimit/DisplayX supaya
+        // tidak ikut tertimpa; dilewati bila Vortek dipakai aplikasi ini (Vortek melaporkan fitur itu sendiri).
+        VkFeatures.shellExports(turnipOn, ShortcutPrefs.vortekOn(id, xpp))?.let { sb.append(it) }
         // Qt di X++: EGL + Vulkan RHI (bukan GLX + Zink/Kopper, yang membuat jendela Qt Quick hitam karena tidak ada DRI3).
         // Hanya bila GPU Turnip dipakai aplikasi ini; env buatan pengguna di bawah bisa menimpa (mis. QT_QUICK_BACKEND=software).
         // Dengan Freedreno OpenGL (libGL xlib tanpa EGL) Qt memakai GLX + OpenGL RHI ([FreedrenoGl.QT_ENV]).

@@ -184,7 +184,7 @@ object FlatpakWayland {
             }
         }
         // Batas memori Vulkan (lapisan di folder extra): `flatpak run` membersihkan lingkungan, jadi lewat `--env`.
-        VkMemLimit.envList()?.let { env ->
+        VkLayers.merge(VkMemLimit.envList(), VkFeatures.envList())?.let { env ->
             opts += "--filesystem=$GUEST_TINY/extra:ro"
             for (e in env) opts += "--env=$e"
         }

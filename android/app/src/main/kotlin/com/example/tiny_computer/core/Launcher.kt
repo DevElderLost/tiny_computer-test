@@ -848,7 +848,8 @@ $data/bin/virgl_test_server ${Cfg.defaultVirglCommand}""".trimIndent(),
         if (!extraOpt.contains("GSK_RENDERER=")) extraOpt.append("GSK_RENDERER=cairo ")
         // Batas memori Vulkan per aplikasi (lapisan VK_LAYER_TINY_memlimit); berlaku untuk shell kontainer dan Shortcut.
         // DisplayX+ (lapisan VK_LAYER_TINY_displayx) digabung di sini: kedua lapisan memakai variabel yang sama.
-        VkLayers.merge(VkMemLimit.envList(), DisplayXLayer.envList())?.let { extraOpt.append(it.joinToString(" ")).append(' ') }
+        // VK_LAYER_TINY_features (multiViewport untuk DXVK di Turnip Adreno 610) ikut digabung; tidak dipasang saat Vortek aktif.
+        VkLayers.merge(VkMemLimit.envList(), DisplayXLayer.envList(), VkFeatures.envList())?.let { extraOpt.append(it.joinToString(" ")).append(' ') }
         if (Cfg.isJpEnabled) extraOpt.append("LANG=ja_JP.UTF-8 ")
         extraMount += "--mount=\$DATA_DIR/tiny/font:/usr/share/fonts/tiny "
         extraMount += "--mount=\$DATA_DIR/tiny/extra/cmatrix:/home/tiny/.local/bin/cmatrix "

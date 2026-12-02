@@ -232,6 +232,17 @@ object Rootfs {
                 dst.setExecutable(true, false)
             }
         }.onFailure { Log.i(TAG, "lapisan Vulkan displayx tidak ada di assets (${it.message})") }
+        // VK_LAYER_TINY_features (extra/vkfeatures): multiViewport untuk DXVK di Turnip Adreno 610, tiny/extra/vkfeatures
+        val features = File(TinyEnv.dataPath, "tiny/extra/vkfeatures")
+        runCatching {
+            features.mkdirs()
+            for (name in listOf("libVkLayer_tiny_features.so", "VkLayer_tiny_features.json")) {
+                val dst = File(features, name)
+                copyAsset(ctx, "vkfeatures/$name", dst)
+                dst.setReadable(true, false)
+                dst.setExecutable(true, false)
+            }
+        }.onFailure { Log.i(TAG, "lapisan Vulkan features tidak ada di assets (${it.message})") }
     }
 
     /**

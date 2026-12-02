@@ -1,0 +1,11 @@
+{
+  "file_format_version": "1.1.2",
+  "layer": {
+    "name": "VK_LAYER_TINY_features",
+    "type": "GLOBAL",
+    "library_path": "/home/tiny/.local/share/tiny/extra/vkfeatures/libVkLayer_tiny_features.so",
+    "api_version": "1.4.0",
+    "implementation_version": "1",
+    "description": "Tiny Computer: melaporkan multiViewport (dan fitur pilihan) sebagai tersedia agar DXVK mau membuat device D3D11 di Turnip Adreno 610 (env TINY_VK_SPOOF_FEATURES)"
+  }
+}
