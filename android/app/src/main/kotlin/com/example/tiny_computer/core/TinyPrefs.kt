@@ -151,6 +151,14 @@ object Cfg {
     var zinkDri3: Boolean
         get() = TinyPrefs.getBool("zinkDri3", true)
         set(v) = TinyPrefs.setBool("zinkDri3", v)
+    /**
+     * Ekstensi WSI Mesa untuk Vulkan/DXVK di Turnip kontainer: VK_KHR_present_id, VK_KHR_present_wait,
+     * VK_EXT_swapchain_maintenance1, VK_EXT_hdr_metadata. Bawaan menyala (terbukti jalan di Adreno 610). Mati = lapisan
+     * VK_LAYER_TINY_features menyembunyikannya lewat TINY_VK_HIDE_EXTENSIONS; tidak berlaku untuk Vortek (ICD-nya diganti).
+     */
+    var vkWsiExt: Boolean
+        get() = TinyPrefs.getBool("vkWsiExt", true)
+        set(v) = TinyPrefs.setBool("vkWsiExt", v)
     /** Versi paket Zink custom (id di files/zink_dri3); kosong = paket pertama yang terpasang. */
     var zinkDri3Id: String
         get() = TinyPrefs.getString("zinkDri3Id", "")

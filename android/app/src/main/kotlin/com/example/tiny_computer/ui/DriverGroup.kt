@@ -36,6 +36,7 @@ import androidx.compose.ui.res.stringResource
 import com.example.tiny_computer.R
 import com.example.tiny_computer.core.Cfg
 import com.example.tiny_computer.core.FreedrenoGl
+import com.example.tiny_computer.core.VkFeatures
 import com.example.tiny_computer.core.VulkanDrivers
 import com.example.tiny_computer.core.ZinkDri3
 import kotlinx.coroutines.Dispatchers
@@ -71,6 +72,7 @@ fun DriverGroup(xpp: Boolean, turnipOn: Boolean) {
     var zkBusy by remember { mutableStateOf(false) }
     var glSel by remember { mutableStateOf(Cfg.glDriver) }
     var vortek by remember { mutableStateOf(Cfg.vortek) }
+    var wsiExt by remember { mutableStateOf(Cfg.vkWsiExt) }
     var gladio by remember { mutableStateOf(Cfg.gladio) }
     // Turnip Mesa bawaan APK mungkin baru selesai dipasang (MainApplication) saat halaman ini dibuka: muat ulang daftarnya.
     LaunchedEffect(Unit) {
@@ -215,6 +217,12 @@ fun DriverGroup(xpp: Boolean, turnipOn: Boolean) {
                     VulkanDrivers.removeLinux(ctx, linuxSel); linuxSel = ""; linux = VulkanDrivers.installedLinux(ctx)
                 }
             }
+            // ekstensi WSI Mesa (present_id/present_wait/swapchain_maintenance1/hdr_metadata): hanya untuk Turnip kontainer dan butuh
+            // lapisan VK_LAYER_TINY_features (hasil build CI); tanpa lapisan di APK, sakelar dinonaktifkan
+            DeckSwitchRow(
+                stringResource(R.string.tc_wsi_ext_title), stringResource(R.string.tc_wsi_ext_hint),
+                wsiExt, enabled = VkFeatures.available(),
+            ) { wsiExt = it; Cfg.vkWsiExt = it }
         }
     }
 
