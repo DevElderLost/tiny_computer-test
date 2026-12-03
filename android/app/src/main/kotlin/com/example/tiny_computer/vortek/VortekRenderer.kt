@@ -208,7 +208,10 @@ class VortekRenderer private constructor(private val options: Options) {
                 val major = ver[0].toIntOrNull(); val minor = ver[1].toIntOrNull()
                 if (major != null && minor != null) o.vkMaxVersion = (major shl 22) or (minor shl 12) or 128
             }
-            o.maxDeviceMemory = Cfg.vortekMaxMemory.coerceIn(0, Short.MAX_VALUE.toInt()).toShort()
+            // Batas memori Vulkan global (Pengaturan > Batas memori) tidak lagi lewat lapisan guest saat Vortek aktif
+            // (VkMemLimit.envList); dipakai di sini bila batas Vortek sendiri belum diisi.
+            val memMb = if (Cfg.vortekMaxMemory > 0) Cfg.vortekMaxMemory else Cfg.vulkanMemMb
+            o.maxDeviceMemory = memMb.coerceIn(0, Short.MAX_VALUE.toInt()).toShort()
             o.imageCacheSize = Cfg.vortekImageCache.coerceIn(1, Short.MAX_VALUE.toInt()).toShort()
             o.resourceMemoryType = Cfg.vortekMemType.coerceIn(0, 3).toByte()
             o.presentMode = Cfg.vortekPresentMode.coerceIn(0, 3).toByte()

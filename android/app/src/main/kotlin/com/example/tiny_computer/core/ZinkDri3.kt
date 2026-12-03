@@ -72,10 +72,15 @@ object ZinkDri3 {
     /**
      * True bila Zink custom benar-benar akan dipakai: sakelar menyala, ada paket terpasang, dan driver OpenGL-nya Zink
      * (bukan Freedreno OpenGL, bukan Gladio yang memasang libGL-nya sendiri lewat LD_LIBRARY_PATH).
+     *
+     * Tidak dipakai saat Vortek aktif: paket ini dibuat untuk Zink di atas Turnip di dalam kontainer (WSI Turnip + DRI3 /
+     * penolakan DRI3Open). Dengan Vortek, ICD guest meneruskan Vulkan ke renderer host dan frame dipresentasikan lewat
+     * surface xlib milik ICD ke window X++, jadi Zink rootfs (Mesa bawaan, jalur Kopper DRI2) yang dipakai. Uji di terminal:
+     * `env -u LD_LIBRARY_PATH ... glxinfo -B` dengan Vortek -> "zink Vulkan 1.3(Vortek ...)", Accelerated: yes.
      */
     fun inUse(ctx: Context, appId: String? = null, xpp: Boolean = Cfg.desktopXpp): Boolean =
         ShortcutPrefs.zinkCustom(appId) && !ShortcutPrefs.gladioOn(appId, xpp) && !FreedrenoGl.selected(appId, xpp) &&
-            activeDir(ctx, appId) != null
+            !ShortcutPrefs.vortekOn(appId, xpp) && activeDir(ctx, appId) != null
 
     /** Varian tanpa Context untuk kode yang sudah memegang [TinyEnv.app]. */
     fun inUse(): Boolean = runCatching { inUse(TinyEnv.app) }.getOrDefault(false)

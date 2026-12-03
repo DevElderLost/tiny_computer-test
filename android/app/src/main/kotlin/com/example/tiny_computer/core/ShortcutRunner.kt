@@ -596,8 +596,12 @@ fi
         sb.append(soundEnv(s.sound, s.preferAlsa))
         // Batas memori Vulkan khusus aplikasi ini (lapisan VK_LAYER_TINY_memlimit): menimpa Pengaturan > Batas memori. Tanpa pilihan
         // khusus (-1) env dari pengaturan utama dibiarkan; 0 = tanpa batas (lapisan meneruskan semuanya bila batas 0).
-        if (s.vulkanMem >= 0) {
-            val layerEnv = if (s.vulkanMem > 0) VkMemLimit.envList(s.vulkanMem) else null
+        // Aplikasi yang memakai Vortek tidak memuat lapisan ini (Vortek membatasi memori sendiri di host); lapisan yang terlanjur
+        // diwarisi dari env sesi dibuang supaya ICD Vortek tidak dibungkus lapisan guest.
+        if (turnipOn && ShortcutPrefs.vortekOn(app.id, xpp)) {
+            sb.append(VkMemLimit.shellStrip())
+        } else if (s.vulkanMem >= 0) {
+            val layerEnv = if (s.vulkanMem > 0) VkMemLimit.envList(s.vulkanMem, vortek = false) else null
             if (layerEnv != null) layerEnv.forEach { sb.append("export $it\n") } else sb.append("export TINY_VK_MEM_LIMIT_MB=0\n")
         }
         // DisplayX+ untuk aplikasi Vulkan guest di atas X++. Backend dipilih per Shortcut, jadi lapisan ditambahkan di sini
@@ -607,7 +611,7 @@ fi
         )?.let { sb.append(it) }
         // VK_LAYER_TINY_features: multiViewport untuk DXVK di Turnip Adreno 610. Ditambahkan setelah memlimit/DisplayX supaya
         // tidak ikut tertimpa; dilewati bila Vortek dipakai aplikasi ini (Vortek melaporkan fitur itu sendiri).
-        VkFeatures.shellExports(turnipOn, ShortcutPrefs.vortekOn(id, xpp))?.let { sb.append(it) }
+        VkFeatures.shellExports(turnipOn, ShortcutPrefs.vortekOn(app.id, xpp))?.let { sb.append(it) }
         // Qt di X++: EGL + Vulkan RHI (bukan GLX + Zink/Kopper, yang membuat jendela Qt Quick hitam karena tidak ada DRI3).
         // Hanya bila GPU Turnip dipakai aplikasi ini; env buatan pengguna di bawah bisa menimpa (mis. QT_QUICK_BACKEND=software).
         // Dengan Freedreno OpenGL (libGL xlib tanpa EGL) Qt memakai GLX + OpenGL RHI ([FreedrenoGl.QT_ENV]).

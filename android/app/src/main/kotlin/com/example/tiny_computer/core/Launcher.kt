@@ -954,6 +954,14 @@ export PROOT_LOADER_32=${'$'}DATA_DIR/applib/libproot-loader32.so""".trimIndent(
         val compEnv = if (Cfg.xfceCompositor) "TINY_XFCE_COMPOSITOR=1 " else ""
         // sesi aplikasi dari menu Shortcut memegang display :4; hentikan dulu sebelum desktop memakainya
         val stopApps = if (replaceAppSession) "pkill -x Xwayland 2>/dev/null; sleep 1\n" else ""
+        // Vortek hanya bisa menampilkan ke window X++ (renderer host menulis ke buffer window X++). Env shell kontainer dibuat saat
+        // proot dimulai; bila saat itu ICD Vortek terpasang (mis. Display server X++, lalu pindah ke Xwayland/Wayland tanpa
+        // menyalakan ulang kontainer), Zink di Xwayland memuat ICD Vortek, gagal membuat swapchain ("glx: failed to create drisw
+        // screen / failed to load driver: zink" berulang, tiap percobaan membuat instance Vortek baru) dan desktop jadi hitam.
+        // Env Turnip biasa (tanpa Vortek) dipasang ulang untuk desktop Xwayland/Wayland.
+        val vortekGuard = if (Cfg.turnip)
+            "case \"\${VK_ICD_FILENAMES:-}\${VK_DRIVER_FILES:-}\" in */vortek/*) export ${turnipOpt(ctx, null, false)};; esac\n"
+        else ""
         // pemilih sesi desktop: rootfs ekspor master tidak punya /etc/X11/xinit/Xsession (lihat assets/tiny/xsession.sh)
         runCatching {
             val vnc = File(TinyEnv.containerDir(), "home/tiny/.vnc").apply { mkdirs() }
@@ -964,7 +972,7 @@ mkdir -p "${'$'}HOME/.vnc"
 export PULSE_SERVER=${pulseServerValue()}
 ${ExtraSetup.guardScript()}command -v Xwayland >/dev/null 2>&1 || { echo "Memasang xwayland..."; sudo apt update && sudo apt install -y xwayland; }
 unset WAYLAND_DISPLAY
-rm -f /tmp/.X11-unix/X4 /tmp/.X4-lock
+${vortekGuard}rm -f /tmp/.X11-unix/X4 /tmp/.X4-lock
 for i in ${'$'}(seq 1 150); do [ -S /tmp/wayland-0 ] && break; sleep 0.2; done
 # MIT-SHM dimatikan seperti versi original: SysV shm tidak bisa di-attach lewat proot, sehingga Mesa/Qt/Wine
 # mencetak "Failed to attach to x11 shm" berulang bila X mengiklankan ekstensi ini.
