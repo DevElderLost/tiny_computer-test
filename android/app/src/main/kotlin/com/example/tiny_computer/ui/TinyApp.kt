@@ -51,7 +51,6 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Settings
-import androidx.compose.material.icons.filled.Store
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.AlertDialog
@@ -88,7 +87,6 @@ import com.example.tiny_computer.core.AppImageInstaller
 import com.example.tiny_computer.core.Cfg
 import com.example.tiny_computer.core.Containers
 import com.example.tiny_computer.core.CustomScripts
-import com.example.tiny_computer.core.FlatpakManager
 import com.example.tiny_computer.core.Launcher
 import com.example.tiny_computer.core.NavRequest
 import com.example.tiny_computer.core.Startup
@@ -110,19 +108,18 @@ private enum class Page(val icon: ImageVector, val label: Int) {
     CONTROLLER(Icons.Filled.SportsEsports, R.string.tc_nav_controller),
 }
 
-/** Menu navigasi utama: hanya Desktop, Terminal, Controller. Shortcut dan Flathub pindah jadi tab di halaman Desktop ([HomeTab]). */
+/** Menu navigasi utama: hanya Desktop, Terminal, Controller. Shortcut pindah jadi tab di halaman Desktop ([HomeTab]). */
 private fun visiblePages(): List<Page> = Page.values().toList()
 
 /**
  * Tab di dalam halaman Desktop (rel kiri di lanskap, deretan chip kecil di potret). Urutan rel: Open desktop,
- * Custom scripts, lalu Shortcut dan Flathub di bawahnya. Flathub hanya tampil bila saklarnya di Pengaturan menyala.
+ * Custom scripts, lalu Shortcut di bawahnya.
  * Di potret Custom scripts tetap satu kolom dengan kartu Open desktop, jadi [SCRIPTS] dipetakan ke [START].
  */
 private object HomeTab {
     const val START = 0
     const val SCRIPTS = 1
     const val SHORTCUT = 2
-    const val FLATHUB = 3
 }
 
 /**
@@ -253,28 +250,6 @@ fun TinyApp() {
             delay(INSTALL_POLL_MS)
         }
         AppImageInstaller.stopWatchingRemove(id)
-    }
-    // skrip pasang Flatpak + Flathub di terminal selesai: tutup terminal dan buka tab Flathub. Bila gagal, penanda
-    // gagal muncul dan terminal dibiarkan terbuka agar galatnya terbaca.
-    val flatpakSetup = FlatpakManager.setupWatching
-    LaunchedEffect(flatpakSetup) {
-        if (!flatpakSetup) return@LaunchedEffect
-        val deadline = System.currentTimeMillis() + INSTALL_WAIT_MS
-        while (System.currentTimeMillis() < deadline) {
-            if (withContext(Dispatchers.IO) { FlatpakManager.isSetupDone() }) {
-                delay(INSTALL_DONE_PAUSE_MS)
-                if (page == Page.TERMINAL.ordinal) showHome(HomeTab.FLATHUB)
-                if (!Launcher.guiStarted) Launcher.shutdownTerminal()
-                FlatpakManager.stopWatchingSetup()
-                return@LaunchedEffect
-            }
-            if (withContext(Dispatchers.IO) { FlatpakManager.setupFailure() } != null) {
-                FlatpakManager.stopWatchingSetup()
-                return@LaunchedEffect
-            }
-            delay(INSTALL_POLL_MS)
-        }
-        FlatpakManager.stopWatchingSetup()
     }
     // jangan keluar dari aplikasi di tengah pemasangan
     BackHandler(enabled = phase == Startup.Phase.RUNNING) {}
@@ -455,17 +430,14 @@ private fun HomeScreen(
         )
     }
     val subtitle = if (Startup.needsImport(ctx)) stringResource(R.string.tc_home_no_system_title) else Containers.name(TinyEnv.currentContainer)
-    val flathubOn = FlatpakManager.enabled
-    // Flathub dimatikan di Pengaturan saat tabnya sedang terbuka: kembali ke tab pertama
-    val tab = if (homeTab == HomeTab.FLATHUB && !flathubOn) HomeTab.START else homeTab
+    val tab = homeTab
     if (land) {
-        // lanskap: rel tab di kiri + isi di kanan (sama dengan Pengaturan); Open desktop, Custom scripts, Shortcut, Flathub
-        // jadi tab rel. Shortcut dan Flathub adalah halaman penuh (header + gulir sendiri): bare.
-        val rail = listOfNotNull(
+        // lanskap: rel tab di kiri + isi di kanan (sama dengan Pengaturan); Open desktop, Custom scripts, Shortcut
+        // jadi tab rel. Shortcut adalah halaman penuh (header + gulir sendiri): bare.
+        val rail = listOf(
             RailTab(HomeTab.START, stringResource(R.string.tc_home_start), Icons.Filled.Computer),
             RailTab(HomeTab.SCRIPTS, stringResource(R.string.tc_cs_group), Icons.Filled.Terminal),
             RailTab(HomeTab.SHORTCUT, stringResource(R.string.tc_nav_shortcut), Icons.Filled.Apps, bare = true),
-            if (flathubOn) RailTab(HomeTab.FLATHUB, stringResource(R.string.tc_nav_flathub), Icons.Filled.Store, bare = true) else null,
         )
         LandscapeTabPane(
             stringResource(R.string.tc_ui_app_title), rail, tab, onHomeTab,
@@ -473,8 +445,6 @@ private fun HomeScreen(
         ) {
             if (tab == HomeTab.SHORTCUT) {
                 ShortcutScreen(onLaunchApp, onShowTerminal)
-            } else if (tab == HomeTab.FLATHUB) {
-                FlathubScreen(onLaunchApp)
             } else if (tab == HomeTab.START) {
                 // panel kanan hanya selebar layar dikurangi dua rel: dua kolom baru dipakai bila benar-benar lebar
                 androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -494,17 +464,15 @@ private fun HomeScreen(
         return
     }
     // potret: deretan chip kecil (ikon + nama) di atas; Custom scripts tetap satu kolom dengan kartu Open desktop
-    val chips = listOfNotNull(
+    val chips = listOf(
         RailTab(HomeTab.START, stringResource(R.string.tc_nav_home), Icons.Filled.Computer),
         RailTab(HomeTab.SHORTCUT, stringResource(R.string.tc_nav_shortcut), Icons.Filled.Apps),
-        if (flathubOn) RailTab(HomeTab.FLATHUB, stringResource(R.string.tc_nav_flathub), Icons.Filled.Store) else null,
     )
     val chipSelected = if (tab == HomeTab.SCRIPTS) HomeTab.START else tab
     Column(Modifier.fillMaxSize()) {
         HomeTabChips(chips, chipSelected, onHomeTab)
         when (chipSelected) {
             HomeTab.SHORTCUT -> ShortcutScreen(onLaunchApp, onShowTerminal)
-            HomeTab.FLATHUB -> FlathubScreen(onLaunchApp)
             else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
                 ScreenTitle(stringResource(R.string.tc_ui_app_title), subtitle)
                 StartupNotice(); mainCard(); CustomScriptsGroup(onShowTerminal); session(); note()

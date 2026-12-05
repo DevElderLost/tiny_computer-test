@@ -91,6 +91,8 @@ object ShortcutPrefs {
         val turnipOpt: String = "",
         /** DRI3 khusus aplikasi ini (hanya memilih WSI Vulkan hardware atau software): default (ikut Settings) | on | off */
         val dri3: String = DEFAULT,
+        /** Mode WSI SW untuk Wine/DXVK di Xwayland/Wayland khusus aplikasi ini: default (ikut Settings) | on | off */
+        val waylandWsiSw: String = DEFAULT,
         /** Paksa driver ALSA (SDL_AUDIODRIVER=alsa) khusus aplikasi ini: default (ikut Settings; mode suara ALSA = paksa) | on | off */
         val preferAlsa: String = DEFAULT,
         /** Buffer awal Direct audio khusus aplikasi ini (ms, 10-200); -1 = ikut Settings. */
@@ -140,7 +142,7 @@ object ShortcutPrefs {
                 controller = o.optString("controller", if (o.optString("pad", DEFAULT) == ON) CONTROLLER_DECK else DEFAULT),
                 profile = o.optInt("profile", -1),
                 upscaler = o.optInt("upscaler", -1), hidpiOpt = o.optString("hidpiOpt"), turnipOpt = o.optString("turnipOpt"),
-                dri3 = o.optString("dri3", DEFAULT),
+                dri3 = o.optString("dri3", DEFAULT), waylandWsiSw = o.optString("waylandWsiSw", DEFAULT),
                 preferAlsa = o.optString("preferAlsa", DEFAULT), audioBuffer = o.optInt("audioBuffer", -1),
                 hdr = o.optString("hdr", DEFAULT), androidDriver = o.optString("androidDriver"),
                 vulkanRenderer = o.optString("vulkanRenderer", DEFAULT), linuxDriver = o.optString("linuxDriver"),
@@ -164,6 +166,7 @@ object ShortcutPrefs {
                 .put("compositorMem", s.compositorMem).put("vulkanMem", s.vulkanMem).put("sound", s.sound)
                 .put("controller", s.controller).put("profile", s.profile)
                 .put("upscaler", s.upscaler).put("hidpiOpt", s.hidpiOpt).put("turnipOpt", s.turnipOpt).put("dri3", s.dri3)
+                .put("waylandWsiSw", s.waylandWsiSw)
                 .put("preferAlsa", s.preferAlsa).put("audioBuffer", s.audioBuffer)
                 .put("hdr", s.hdr).put("androidDriver", s.androidDriver).put("vulkanRenderer", s.vulkanRenderer)
                 .put("linuxDriver", s.linuxDriver).put("glRenderer", s.glRenderer).put("zinkCustom", s.zinkCustom)
@@ -225,6 +228,9 @@ object ShortcutPrefs {
 
     /** DRI3 untuk aplikasi ini: pilihan khusus Shortcut atau [Cfg.dri3]. */
     fun dri3(id: String?): Boolean = id?.let { triState(get(it).dri3) } ?: Cfg.dri3
+
+    /** Mode WSI SW (Wine/DXVK di Xwayland/Wayland) untuk aplikasi ini: pilihan khusus Shortcut atau [Cfg.waylandWsiSw]. */
+    fun waylandWsiSw(id: String?): Boolean = id?.let { triState(get(it).waylandWsiSw) } ?: Cfg.waylandWsiSw
 
     // ---- Driver per aplikasi: pilihan khusus Shortcut atau pengaturan utama ([Cfg]); [id] null = pengaturan utama.
 

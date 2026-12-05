@@ -724,6 +724,10 @@ private fun AppSettingsDialog(app: DesktopApps.App, onRemoved: () -> Unit, onSho
                                                 stringResource(R.string.tc_ui_enable_d_r_i3), stringResource(R.string.tc_sc_dri3_hint),
                                                 s.dri3, Cfg.dri3,
                                             ) { update(s.copy(dri3 = it)) }
+                                            TriSwitchRow(
+                                                stringResource(R.string.tc_ui_wayland_wsi_sw), stringResource(R.string.tc_sc_wayland_wsi_sw_hint),
+                                                s.waylandWsiSw, Cfg.waylandWsiSw,
+                                            ) { update(s.copy(waylandWsiSw = it)) }
                                         }
                                     }
 

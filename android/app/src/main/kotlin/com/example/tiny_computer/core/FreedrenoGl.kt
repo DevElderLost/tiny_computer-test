@@ -27,7 +27,7 @@ import java.io.IOException
  *    ditampilkan lewat XPutImage seperti Zink + MESA_VK_WSI_DEBUG=sw. SysV SHM sengaja dimatikan (XLIB_NO_SHM): server
  *    X++ tidak punya layanan SysV SHM untuk guest dan syscall shmget diblokir di proot.
  *
- * Disambungkan lewat [Launcher.turnipOpt], jadi ikut ke semua jalur yang sudah memakainya (desktop, Shortcut, Flatpak),
+ * Disambungkan lewat [Launcher.turnipOpt], jadi ikut ke semua jalur yang sudah memakainya (desktop, Shortcut),
  * dan berlaku saat opsi GPU (Turnip/Zink) menyala.
  */
 object FreedrenoGl {

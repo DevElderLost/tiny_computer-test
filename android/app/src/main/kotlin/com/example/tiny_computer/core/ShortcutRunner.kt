@@ -587,10 +587,15 @@ fi
                 // perlu pada Zink custom (extra/zink-dri3) bila server benar-benar punya DRI3 (Xwayland hasil patch).
                 // selalu dipasang (lihat alasan di Launcher.guestSpec): DRI3Open ditolak server, EGL Wine/Qt harus melewatinya
                 sb.append("export LIBGL_KOPPER_DRI2=true\n")
-                // X++ tidak punya DRI3 yang bisa dipakai Mesa biasa: WSI software (GPU merender, PutImage menampilkan)
-                if (!ShortcutPrefs.dri3(id) || xpp) sb.append("export MESA_VK_WSI_DEBUG=sw\n")
+                // X++ tidak punya DRI3 yang bisa dipakai Mesa biasa: WSI software (GPU merender, PutImage menampilkan);
+                // begitu pula Wine/DXVK di Xwayland/Wayland bila mode WSI SW menyala (lihat Launcher.vulkanWsiSw)
+                if (Launcher.vulkanWsiSw(ShortcutPrefs.dri3(id), xpp, isWine, ShortcutPrefs.waylandWsiSw(id))) sb.append("export MESA_VK_WSI_DEBUG=sw\n")
             }
         }
+        // GPU "default" dengan Turnip global (tanpa pilihan driver khusus): env sesi hanya memasang WSI SW saat DRI3 mati. Mode
+        // WSI SW untuk Wine/DXVK di Xwayland/Wayland tetap harus berlaku walau DRI3 menyala, jadi dipasang di skrip aplikasi.
+        if (s.gpu == ShortcutPrefs.DEFAULT && turnipOn && !driverOverride && !xpp && isWine && ShortcutPrefs.waylandWsiSw(id))
+            sb.append("export MESA_VK_WSI_DEBUG=sw\n")
         // variabel Turnip tambahan khusus aplikasi ini, setelah yang utama supaya menimpanya
         if (turnipOn && s.turnipOpt.isNotBlank()) for ((k, v) in pairs(s.turnipOpt)) sb.append("export $k=${q(v)}\n")
         sb.append(soundEnv(s.sound, s.preferAlsa))
@@ -726,12 +731,6 @@ done
 """.trimStart(),
             )
             if (appImage && !isWine && !cmd.contains("--graphics")) cmd += " --graphics=\${TINY_PPSSPP_GRAPHICS:-vulkan}"
-        }
-        // Aplikasi Flathub (`flatpak run ...`): Wayland dulu, X11/Xwayland hanya cadangan, plus Turnip bila aktif.
-        // `flatpak run` membersihkan lingkungan, jadi ini harus berupa opsi di baris perintah (lihat FlatpakWayland).
-        FlatpakWayland.rewrite(ctx, cmd, FlatpakWayland.mode(effectiveEnv(app, s)), turnipOn, xpp, app.id)?.let { r ->
-            cmd = r.command
-            sb.append("echo ${q(r.note)}\n")
         }
         if (app.terminal) cmd = "x-terminal-emulator -e sh -c ${q("exec $cmd")}"
         sb.append("TINY_CMD=${q(cmd)}\n")

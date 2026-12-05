@@ -39,10 +39,6 @@ object Startup {
     var withExtras by mutableStateOf(false)
         private set
 
-    /** Perbaikan sistem sekali jalan ([SystemRepair]) ikut ditampilkan di layar progres (belum pernah selesai). */
-    var withRepair by mutableStateOf(false)
-        private set
-
     /** Kontainer sudah berjalan saat alur dimulai: ulang setelah tahap tambahan gagal, hanya tahap itu. */
     var resumed by mutableStateOf(false)
         private set
@@ -167,7 +163,6 @@ object Startup {
         resumed = Launcher.isStarted
         firstInstall = !installed && !resumed
         withExtras = ExtraSetup.missing().isNotEmpty()
-        withRepair = SystemRepair.needed()
         Log.i(TAG, "begin: openDesktop=$openDesktop xpp=${Cfg.desktopXpp} resumed=$resumed firstInstall=$firstInstall kurang=${ExtraSetup.missing()}")
         notice = null
         error = null
@@ -230,7 +225,6 @@ object Startup {
         resumed = false
         firstInstall = true
         withExtras = false
-        withRepair = false
         notice = null
         error = null
         openWhenReady = false
@@ -345,7 +339,7 @@ object Startup {
             firstInstall -> listOf("installingBootPackage", "copyingContainerSystem", "installingContainerSystem", "startingContainer")
             else -> listOf("preparing", "startingContainer")
         }
-        val all = base + listOfNotNull("repairingSystem".takeIf { withRepair }, "installingExtras".takeIf { withExtras })
+        val all = base + listOfNotNull("installingExtras".takeIf { withExtras })
         return all.ifEmpty { listOf("installingExtras") }
     }
 

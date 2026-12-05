@@ -23,7 +23,7 @@ import java.io.IOException
  * ([Launcher.dri3XwaylandActive]), `LIBGL_KOPPER_DRI2=true` tidak perlu dipasang lagi. Presentasi frame tetap lewat WSI
  * Vulkan milik driver Vulkan (Turnip), yang memakai DRI3 selama MESA_VK_WSI_DEBUG=sw tidak dipasang.
  *
- * Disambungkan lewat [Launcher.turnipOpt] (desktop, Shortcut, Flatpak ikut), sama seperti [FreedrenoGl].
+ * Disambungkan lewat [Launcher.turnipOpt] (desktop dan Shortcut ikut), sama seperti [FreedrenoGl].
  */
 object ZinkDri3 {
     private const val TAG = "ZinkDri3"

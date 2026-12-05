@@ -118,7 +118,6 @@ private fun stageDetail(key: String, percent: Int): String {
             "installingContainerSystem" -> R.string.tc_ui_installing_container_system
             "startingContainer" -> R.string.tc_start_container
             "installingExtras" -> R.string.tc_extras_installing
-            "repairingSystem" -> R.string.tc_repair_running
             "importingSystem" -> R.string.tc_import_stage
             else -> R.string.tc_start_prepare
         },

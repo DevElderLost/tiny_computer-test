@@ -106,7 +106,7 @@ private fun SettingsTabContent(tab: SettingsTab) {
         SettingsTab.GRAPHICS -> GraphicsTab()
         SettingsTab.AUDIO -> AudioSettings()
         SettingsTab.TERMINAL -> { TerminalSettings(); StartupSettings() }
-        SettingsTab.ADVANCED -> { FlathubGroup(); LogSettings() }
+        SettingsTab.ADVANCED -> LogSettings()
     }
 }
 
@@ -287,6 +287,8 @@ private fun DisplayServerGroup(server: String, turnipOn: Boolean, onPick: (Strin
         DeckGroup(stringResource(R.string.tc_gfx_xwayland_group)) {
             var dri3 by remember { mutableStateOf(Cfg.dri3) }
             DeckToggleRow(stringResource(R.string.tc_ui_enable_d_r_i3), null, dri3) { dri3 = it; Cfg.dri3 = it }
+            // WSI SW untuk Wine/DXVK (seperti waylandWsiSw Winlator): present Vulkan via DRI3 macet pada game Wine
+            DeckSwitchRow(stringResource(R.string.tc_ui_wayland_wsi_sw), stringResource(R.string.tc_ui_wayland_wsi_sw_hint), Cfg.waylandWsiSw) { Cfg.waylandWsiSw = it }
             // Fake DRM butuh DRI3 + Turnip (lihat Launcher.fakeDrmActive)
             if (dri3 && turnipOn) {
                 DeckSwitchRow(stringResource(R.string.tc_ui_fake_drm), stringResource(R.string.tc_ui_fake_drm_hint), Cfg.fakeDrm) { Cfg.fakeDrm = it }

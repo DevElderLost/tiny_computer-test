@@ -203,6 +203,14 @@ object Cfg {
     var dri3: Boolean
         get() = TinyPrefs.getBool("dri3", false)
         set(v) = TinyPrefs.setBool("dri3", v)
+    /**
+     * Mode WSI SW untuk Wine/DXVK di Xwayland/Wayland (seperti `waylandWsiSw` Winlator): presentasi Vulkan lewat jalur
+     * software (xcb_put_image, MESA_VK_WSI_DEBUG=sw) walau DRI3 menyala, karena present Vulkan via DRI3 macet pada game Wine.
+     * Bawaan menyala; mematikannya mengembalikan aturan lama (WSI SW hanya bila DRI3 mati atau di X++).
+     */
+    var waylandWsiSw: Boolean
+        get() = TinyPrefs.getBool("waylandWsiSw", true)
+        set(v) = TinyPrefs.setBool("waylandWsiSw", v)
     /** DRM palsu (extra/fakedrm/libfakedrm.so) supaya glamor Xwayland punya render node. Eksperimental; butuh DRI3 + Turnip. */
     var fakeDrm: Boolean
         get() = TinyPrefs.getBool("fakeDrm", false)
@@ -365,10 +373,6 @@ object Cfg {
 
     // ---- Efek layar compositor dan HDR (lihat display/ScreenFx) ----
     /** HDR10 sungguhan: gerbang HDR compositor. Berlaku saat compositor dinyalakan. */
-    /** Tab Flathub Store (Flatpak + Flathub di kontainer Debian trixie) tampil bila true. */
-    var flathubStore: Boolean
-        get() = TinyPrefs.getBool("flathubStore", false)
-        set(v) = TinyPrefs.setBool("flathubStore", v)
     /** Batas memori Vulkan milik compositor (MiB); 0 = tanpa batas. Berlaku langsung. */
     var compositorMemMb: Int
         get() = TinyPrefs.getInt("compositorMemMb", 0)

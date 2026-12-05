@@ -161,9 +161,6 @@ object Launcher {
     @Volatile private var containerLog: LaunchLog.Session? = null
     @Volatile private var appSessionLog: LaunchLog.Session? = null
 
-    /** Menulis ke log sesi Shortcut yang sedang berjalan (atau log kontainer); dipakai [BwrapSpawner]. */
-    internal fun logApp(area: String, msg: String) = LaunchLog.write(appSessionLog ?: containerLog, area, msg)
-
     /** Layanan sisi Android (getifaddrs bridge, virgl) yang dinyalakan sekali per proses aplikasi. */
     private val services = HashMap<String, Process>()
     private val spawnLock = Any()
@@ -320,17 +317,11 @@ object Launcher {
         }
     }
 
-    /**
-     * Proses aplikasi yang boleh diminta menutup diri: keturunan sandbox Flatpak (BUKAN proot-nya) bila ada, kalau
-     * tidak keturunan proot aplikasi Shortcut. Proot, shim `tiny-bwrap`, dan `flatpak run` sengaja tidak disentuh:
-     * begitu shim berhenti, [BwrapSpawner] mematikan sandbox, dan aplikasinya dibunuh sebelum sempat menyimpan.
-     */
+    /** Proses aplikasi yang boleh diminta menutup diri: keturunan proot aplikasi Shortcut (proot-nya sendiri tidak disentuh). */
     private fun gracefulTargets(appRoots: List<Int>): List<Int> {
         val procs = scanProcs()
-        val sandboxes = BwrapSpawner.sandboxPids().filter { procs[it]?.zombie == false }
-        val roots = if (sandboxes.isNotEmpty()) sandboxes else appRoots
         val out = LinkedHashSet<Int>()
-        for (r in roots) {
+        for (r in appRoots) {
             if (procs[r] == null) continue
             for (p in treeOf(r, procs)) {
                 val i = procs[p] ?: continue
@@ -368,7 +359,7 @@ object Launcher {
 
     /**
      * Meminta compositor mengirim `xdg_toplevel.close` ke semua jendela program Wayland-native (Qt `wayland`, GTK,
-     * SDL, Flatpak di jalur Wayland). Jendela Xwayland sengaja dilewati (lihat compositor.c). Mengembalikan jumlah
+     * SDL di jalur Wayland). Jendela Xwayland sengaja dilewati (lihat compositor.c). Mengembalikan jumlah
      * jendela yang dijangkau; 0 bila compositor tidak berjalan.
      */
     private fun closeWaylandWindows(): Int = runCatching {
@@ -387,7 +378,7 @@ object Launcher {
     private fun closeGracefully(appRoots: List<Int>, log: LaunchLog.Session?) {
         // aplikasi sudah keluar sendiri (tinggal proses pendukung seperti dbus): tidak perlu menunggu apa pun
         val procs = scanProcs()
-        if ((appRoots + BwrapSpawner.sandboxPids()).none { treeBusy(it, procs) }) {
+        if (appRoots.none { treeBusy(it, procs) }) {
             LaunchLog.write(log, "stop", "tidak ada aplikasi yang masih berjalan; tidak perlu ditutup halus")
             return
         }
@@ -461,7 +452,7 @@ object Launcher {
     }
     @Volatile private var padCache: PadSetup.Result? = null
 
-    /** Controller virtual sesi (dibuat sekali, dipakai ulang semua proot); dibuat bila belum ada. Untuk sandbox Flatpak. */
+    /** Controller virtual sesi (dibuat sekali, dipakai ulang semua proot); dibuat bila belum ada. */
     fun padResult(ctx: Context): PadSetup.Result = padCache ?: PadSetup.prepare(ctx).also { padCache = it }
 
     /** Hasil yang sudah ada tanpa membuat baru; null bila sesi belum menyiapkan controller. */
@@ -543,12 +534,12 @@ pcm.!default {
                 if (!f.exists() && backup.isFile) backup.renameTo(f)
             }
         }.onFailure { Log.w("Launcher", "asound.conf: ${it.message}") }
-        // ~/.asoundrc buatan kita (ditulis FlatpakWayland.directAudio) dibaca SEMUA aplikasi lewat $HOME dan menimpa
-        // /etc/asound.conf. Tanpa disamakan di sini: (a) Direct audio dimatikan -> berkas tertinggal dan ALSA default
-        // tetap menunjuk tinyaudio padahal server native sudah berhenti; (b) isi lama (mis. input pulse) tetap dipakai
-        // walau asoundConf() sudah diperbarui. Berkas milik pengguna (tanpa ASOUND_MARK) tidak pernah disentuh.
+        // ~/.asoundrc buatan kita (peninggalan versi lama) dibaca SEMUA aplikasi lewat
+        // $HOME dan menimpa /etc/asound.conf. Tanpa disamakan di sini: (a) Direct audio dimatikan -> berkas tertinggal dan
+        // ALSA default tetap menunjuk tinyaudio padahal server native sudah berhenti; (b) isi lama (mis. input pulse) tetap
+        // dipakai walau asoundConf() sudah diperbarui. Berkas milik pengguna (tanpa ASOUND_MARK) tidak pernah disentuh.
         runCatching {
-            val rc = FlatpakWayland.asoundrcFile()
+            val rc = File(TinyEnv.containerDir(), "home/tiny/.asoundrc")
             if (rc.isFile && rc.readText().startsWith(ASOUND_MARK)) {
                 if (!on) {
                     rc.delete()
@@ -870,9 +861,6 @@ $data/bin/virgl_test_server ${Cfg.defaultVirglCommand}""".trimIndent(),
             extraOpt.append("PULSE_LATENCY_MSEC=40 ")
             if (Cfg.directAudioPreferAlsa) extraOpt.append("SDL_AUDIODRIVER=alsa SDL_AUDIO_DRIVER=alsa AUDIODRIVER=alsa ")
         }
-        // Flathub Store (opsional): flatpak diarahkan ke tiny-bwrap (Android tanpa user namespace) dan menu desktop
-        // ikut membaca ekspor flatpak pengguna, jadi aplikasi Flathub tampil di grid Shortcut dan menu desktop.
-        if (FlatpakManager.enabled) extraOpt.append(FlatpakManager.sessionEnv(ctx)).append(' ')
         // log peluncuran: jalur berkas sesi untuk skrip Shortcut, shim Wine, dan Xsession desktop
         extraOpt.append(LaunchLog.envFor(log))
         return GuestSpec(extraMount, extraOpt.toString())
@@ -935,6 +923,16 @@ export PROOT_LOADER_32=${'$'}DATA_DIR/applib/libproot-loader32.so""".trimIndent(
         FreedrenoGl.active() -> "export ${FreedrenoGl.QT_ENV}\n"
         else -> "export QT_XCB_GL_INTEGRATION=xcb_egl QSG_RHI_BACKEND=vulkan\n"
     }
+
+    /**
+     * Presentasi Vulkan lewat WSI software (MESA_VK_WSI_DEBUG=sw: GPU tetap merender, hasilnya ditampilkan lewat PutImage).
+     *  - X++ tidak punya DRI3 yang bisa dipakai Mesa: selalu;
+     *  - DRI3 mati: selalu (aturan lama);
+     *  - mode WSI SW ([Cfg.waylandWsiSw], seperti `waylandWsiSw` Winlator) dan aplikasinya Wine/DXVK: walau DRI3 menyala,
+     *    karena present Vulkan via DRI3 milik Xwayland macet pada game Wine (0 frame GPU sampai ke layar).
+     */
+    internal fun vulkanWsiSw(dri3: Boolean, xpp: Boolean, wine: Boolean, waylandWsiSw: Boolean): Boolean =
+        xpp || !dri3 || (wine && waylandWsiSw)
 
     internal fun waylandSessionEnv(wayland: Boolean = Cfg.desktopWayland): String = if (wayland) {
         "XDG_RUNTIME_DIR=/tmp WAYLAND_DISPLAY=wayland-0 SDL_VIDEODRIVER=wayland,x11 " +
@@ -1185,12 +1183,10 @@ fi
 
     /**
      * Menjalankan [argv] (path guest) di proot sekali pakai pada rootfs kontainer ini, tanpa terminal dan tanpa
-     * menyalakan layanan sesi (virgl, pad, bridge). Dipakai Flathub Store ([FlatpakManager]) untuk memasang dan
-     * menghapus aplikasi. [env] = tambahan `KEY=VALUE` (dipisah spasi) untuk `env -i`. [onLine] menerima tiap baris
+     * menyalakan layanan sesi (virgl, pad, bridge). Dipakai untuk menutup jendela aplikasi dengan halus. [env] = tambahan `KEY=VALUE` (dipisah spasi) untuk `env -i`. [onLine] menerima tiap baris
      * keluaran (stdout + stderr). Mengembalikan kode keluar. Memblokir: panggil dari thread latar.
      *
-     * `--link2symlink` TETAP dipakai (seperti perintah boot): tanpa itu ostree gagal dengan "linkat: Permission
-     * denied" karena Android menolak hardlink dari aplikasi ini (terlihat di log pemasangan).
+     * `--link2symlink` TETAP dipakai (seperti perintah boot) karena Android menolak hardlink dari aplikasi ini.
      */
     fun runGuest(ctx: Context, argv: List<String>, env: String, onLine: (String) -> Unit): Int {
         val tail = Regex("""/bin/bash(\s+-l)?\s*$""")
@@ -1204,37 +1200,6 @@ fi
             .start()
         p.inputStream.bufferedReader().useLines { lines -> lines.forEach(onLine) }
         return p.waitFor()
-    }
-
-    /**
-     * Skrip host untuk satu sandbox flatpak ([BwrapSpawner]): proot BARU dengan akar [root] (folder kosong buatan
-     * spawner) dan hanya bind dari [binds] (`host:guest`), lalu [argv] dengan lingkungan [env] saja. Opsi proot dan
-     * mount sistem (`/proc`, `/dev`, `/sys` beserta tiruan tmoe) diambil dari perintah boot bawaan; mount folder
-     * rumah, font, dan penyimpanan dibuang supaya tidak bocor ke dalam sandbox.
-     *
-     * `/data` TETAP di-mount: proot sesi memakai `--link2symlink`, jadi hardlink hasil checkout ostree/Flatpak
-     * (seluruh isi runtime dan aplikasi) berupa symlink `.l2s.*` dengan target path HOST absolut
-     * (`/data/user/0/<paket>/files/containers/...`). Tanpa `/data`, semua berkas itu menggantung di dalam sandbox
-     * dan proot gagal dengan "'/usr/bin/env' not found" (lalu "ldconfig failed, exit status 256").
-     */
-    fun sandboxScript(root: File, cwd: String, binds: List<String>, env: Map<String, String>, argv: List<String>): String {
-        val head = TinyEnv.bootForRootfs(TinyEnv.containerDir(), TinyEnv.defaultBoot).trim().substringBefore(" /usr/bin/env -i ")
-        fun keep(mount: String): Boolean {
-            val spec = mount.removePrefix("--mount=")
-            val guest = if (':' in spec) spec.substringAfterLast(':') else spec
-            return guest == "/sys" || guest == "/data" || guest.startsWith("/proc") || guest.startsWith("/dev")
-        }
-        val options = head.split(Regex("\\s+")).filter { it.isNotEmpty() }.filterNot {
-            it == "\$EXTRA_MOUNT" || it.startsWith("--pwd=") || it.startsWith("--rootfs=") || it == "--link2symlink" ||
-                (it.startsWith("--mount=") && !keep(it))
-        }
-        val cmd = StringBuilder(options.joinToString(" "))
-        cmd.append(" --pwd=").append(shq(cwd)).append(" --rootfs=").append(shq(root.path))
-        binds.forEach { cmd.append(" --mount=").append(shq(it)) }
-        cmd.append(" /usr/bin/env -i")
-        env.forEach { (k, v) -> cmd.append(' ').append(shq("$k=$v")) }
-        argv.forEach { cmd.append(' ').append(shq(it)) }
-        return guestEnvScript(GuestSpec("", "")) + "\necho TINYPID=\$\$\nexec " + cmd + "\n"
     }
 
     /**
@@ -1592,8 +1557,6 @@ fi
             if (pid > 0) killed += killTree(pid)
             g.destroyForcibly()
         }
-        // sandbox Flatpak hidup di luar pohon proot sesi; yang masih tersisa setelah masa tunggu dimatikan di sini
-        if (graceful) BwrapSpawner.sandboxPids().forEach { killed += killTree(it) }
         // Sesi Shortcut di atas X++: server X hidup di proses aplikasi, bukan di proot, jadi dimatikan di sini (setelah
         // kliennya dikirimi sinyal) dan soketnya dihapus. Desktop X++ ([desktopIsXpp]) dimatikan oleh shutdownDesktop.
         if (appSessionXpp) {

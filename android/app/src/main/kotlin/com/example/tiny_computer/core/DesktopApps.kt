@@ -14,8 +14,8 @@ import java.util.Locale
  * Membaca daftar aplikasi Linux yang terpasang langsung dari rootfs (tanpa menjalankan proses di
  * kontainer): berkas .desktop di `usr/share/applications`, `usr/local/share/applications` dan
  * `~/.local/share/applications`, lengkap dengan ikonnya (tema ikon hicolor dan tema lain, pixmaps,
- * atau path absolut). Logika pembacaan entri dan pencarian ikon mengikuti `AppImageManager` /
- * `FlatpakManager` milik DroidDeck.
+ * atau path absolut). Logika pembacaan entri dan pencarian ikon mengikuti `AppImageManager`
+ * milik DroidDeck.
  *
  * Path di dalam rootfs adalah path tamu: symlink absolut (mis. `/etc/alternatives/...`) tidak boleh
  * dibuka langsung dari sisi Android, jadi selalu lewat [resolve].
@@ -45,15 +45,13 @@ object DesktopApps {
         "home/tiny/.local/share/applications",
         "usr/local/share/applications",
         "usr/share/applications",
-        "var/lib/flatpak/exports/share/applications",
-        "home/tiny/.local/share/flatpak/exports/share/applications",
     )
-    private val ICON_ROOTS = listOf("home/tiny/.local/share/icons", "home/tiny/.local/share/flatpak/exports/share/icons", "usr/local/share/icons", "usr/share/icons")
+    private val ICON_ROOTS = listOf("home/tiny/.local/share/icons", "usr/local/share/icons", "usr/share/icons")
     private val BIN_DIRS = listOf("usr/local/bin", "usr/bin", "bin", "usr/local/games", "usr/games", "usr/sbin", "sbin", "home/tiny/.local/bin")
     private const val WANTED_ICON_PX = 96
 
     /** Folder (path tamu) tempat aplikasi yang dipasang pengguna berada: tidak pernah dianggap aplikasi sistem. */
-    private val USER_APP_PREFIXES = listOf("/home/", "/usr/local/", "/var/lib/flatpak/")
+    private val USER_APP_PREFIXES = listOf("/home/", "/usr/local/")
 
     /** Nilai `Categories=` yang menandai aplikasi bawaan desktop / pengaturan sistem (tanpa beda huruf besar-kecil). */
     private val SYSTEM_CATEGORIES = setOf(
@@ -70,8 +68,8 @@ object DesktopApps {
     )
 
     /**
-     * Aplikasi sistem = bawaan desktop, bukan aplikasi yang dipasang pengguna. Entri di `~/.local`,
-     * `/usr/local` dan flatpak selalu dianggap aplikasi pengguna; selebihnya dinilai dari `Categories=`
+     * Aplikasi sistem = bawaan desktop, bukan aplikasi yang dipasang pengguna. Entri di `~/.local`
+     * dan `/usr/local` selalu dianggap aplikasi pengguna; selebihnya dinilai dari `Categories=`
      * dan awalan id.
      */
     private fun isSystemApp(guestPath: String, id: String, categories: String): Boolean {
@@ -260,63 +258,11 @@ object DesktopApps {
             val f = File(root, "usr/share/pixmaps/$name.$ext")
             if (present(f)) resolve(root, f)?.takeIf { it.isFile }?.let { return it }
         }
-        return flatpakIcon(root, name)
+        return null
     }
 
     /** Ada sebagai berkas atau symlink (`File.exists()` mengikuti symlink dan salah bila targetnya path absolut guest). */
     private fun present(f: File): Boolean = Files.exists(f.toPath(), LinkOption.NOFOLLOW_LINKS)
-
-    private const val FLATPAK_USER = "home/tiny/.local/share/flatpak"
-
-    /** PNG ukuran terdekat 96 px, lalu SVG, di satu tema ikon (`hicolor`) yang sudah berupa path nyata. */
-    private fun fromTheme(root: File, theme: File, name: String): File? {
-        if (!theme.isDirectory) return null
-        val dirs = appDirs(theme)
-        dirs.filter { it.first != SCALABLE }
-            .map { (size, dir) -> size to File(dir, "$name.png") }
-            .filter { present(it.second) }
-            .minWithOrNull(compareBy<Pair<Int, File>>({ kotlin.math.abs(it.first - WANTED_ICON_PX) }, { -it.first }))
-            ?.second?.let { f -> resolve(root, f)?.takeIf { it.isFile }?.let { return it } }
-        for ((_, dir) in dirs) {
-            val svg = File(dir, "$name.svg")
-            if (present(svg)) resolve(root, svg)?.takeIf { it.isFile }?.let { return it }
-        }
-        return null
-    }
-
-    /** `<ukuran>/<nama>.png` langsung di [dir] (tata letak appstream / app-info, tanpa `apps/`). */
-    private fun fromFlatDir(root: File, dir: File, name: String): File? {
-        if (!dir.isDirectory) return null
-        return dir.listFiles().orEmpty()
-            .mapNotNull { d -> SIZE_DIR.matchEntire(d.name)?.let { it.groupValues[1].toInt() to File(d, "$name.png") } }
-            .filter { present(it.second) }
-            .minWithOrNull(compareBy<Pair<Int, File>>({ kotlin.math.abs(it.first - WANTED_ICON_PX) }, { -it.first }))
-            ?.second?.let { f -> resolve(root, f)?.takeIf { it.isFile } }
-    }
-
-    /**
-     * Ikon aplikasi Flatpak yang dipasang pengguna (id aplikasi = nama ikon). Symlink di `exports/share/icons` bisa
-     * tidak terbaca dari sisi Android, jadi ikon dicari langsung di folder aplikasinya (`app/<id>/<arch>/<cabang>/active`),
-     * lalu di katalog appstream Flathub.
-     */
-    private fun flatpakIcon(root: File, name: String): File? {
-        if (name.isEmpty() || '/' in name || name.startsWith(".")) return null
-        for (arch in File(root, "$FLATPAK_USER/app/$name").listFiles().orEmpty()) {
-            for (branch in arch.listFiles().orEmpty()) {
-                val active = resolve(root, File(branch, "active")) ?: continue
-                fromTheme(root, File(active, "export/share/icons/hicolor"), name)?.let { return it }
-                fromTheme(root, File(active, "files/share/icons/hicolor"), name)?.let { return it }
-                fromFlatDir(root, File(active, "files/share/app-info/icons/flatpak"), name)?.let { return it }
-            }
-        }
-        for (remote in File(root, "$FLATPAK_USER/appstream").listFiles().orEmpty()) {
-            for (arch in remote.listFiles().orEmpty()) {
-                val active = resolve(root, File(arch, "active")) ?: continue
-                fromFlatDir(root, File(active, "icons"), name)?.let { return it }
-            }
-        }
-        return null
-    }
 
     /** Bitmap dari berkas ikon PNG atau SVG, sisi terpanjang ~[px]; null bila gagal dibaca. */
     fun decodeFile(file: File, px: Int): Bitmap? =

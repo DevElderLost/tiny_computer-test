@@ -78,7 +78,7 @@ fun LandscapeSplitPanels(
 
 /**
  * Satu tab pada rel lanskap: [id] dikembalikan ke onSelect, [title] sudah berupa teks yang siap tampil.
- * [bare] = true: isinya halaman penuh yang punya header dan gulir sendiri (mis. Shortcut, Flathub), jadi panel kanan
+ * [bare] = true: isinya halaman penuh yang punya header dan gulir sendiri (mis. Shortcut), jadi panel kanan
  * tidak menambah header ikon + judul dan tidak membungkusnya dengan gulir vertikal.
  */
 class RailTab(val id: Int, val title: String, val icon: ImageVector, val bare: Boolean = false)

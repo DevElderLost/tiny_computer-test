@@ -86,6 +86,8 @@
     <string name="tc_ui_turnip_env_var">Turnip Environment Variables</string>
     <string name="tc_ui_enable_turnip_zink">Enable Turnip+Zink Drivers</string>
     <string name="tc_ui_enable_d_r_i3">Enable DRI3</string>
+    <string name="tc_ui_wayland_wsi_sw">WSI SW (Wine / DXVK)</string>
+    <string name="tc_ui_wayland_wsi_sw_hint">Wine and DXVK games on Xwayland / Wayland present Vulkan through software WSI (GPU still renders, frames are shown with PutImage), even when DRI3 is on. Present through DRI3 can hang with no frame reaching the screen. Turn off to use DRI3 present for them. Applies the next time a Shortcut starts.</string>
     <string name="tc_ui_fake_drm">Fake DRM (experimental)</string>
     <string name="tc_ui_fake_drm_hint">Gives Xwayland glamor a userspace DRM render node (libfakedrm.so). Needs DRI3 and Turnip. Applies on next desktop start; if glamor cannot start, DRI3 without DRM keeps working.</string>
     <string name="tc_ui_dri3_requirement">DRI3 requires Turnip, and Termux:X11 or the bundled DRM-less Xwayland (patch.tzst)</string>
@@ -183,7 +185,7 @@
     <string name="tc_mem_compositor">Compositor</string>
     <string name="tc_mem_compositor_hint">Vulkan memory used by the compositor itself (scene, effects, frame generation, shm uploads). Applies at once; what is already allocated stays, only new allocations above the limit are refused, so the effect or frame that needed them stays off. Dma-buf memory of apps is not counted. Too low a limit can switch effects off.</string>
     <string name="tc_mem_vulkan">Vulkan apps in the container</string>
-    <string name="tc_mem_vulkan_hint">Per application: the memory heap it sees is cut to this size and allocations above it fail. Applies the next time the container or a Shortcut is started. Flatpak apps get the same limit.</string>
+    <string name="tc_mem_vulkan_hint">Per application: the memory heap it sees is cut to this size and allocations above it fail. Applies the next time the container or a Shortcut is started.</string>
     <string name="tc_mem_vulkan_missing">The Vulkan layer is not part of this build (CI could not build it), so this setting has no effect.</string>
     <string name="tc_disp_vsync">VSync / present mode</string>
     <string name="tc_disp_vsync_hint">How the compositor hands frames to the screen. FIFO waits for the vblank (no tearing, most latency). Relaxed FIFO tears only when a frame is late. Mailbox keeps only the newest frame (no tearing, low latency, needs three buffers). Immediate never waits and may tear. A mode the screen does not offer falls back to FIFO. Applies at once by rebuilding the screen swapchain; the zero-copy display layer is paced by Android itself. With the X++ display server (Vulkan renderer) the mode applies the next time the desktop starts.</string>
@@ -330,9 +332,6 @@
     <!-- Peringatan sengaja hanya berbahasa Inggris (sesuai permintaan), jadi tidak diterjemahkan -->
     <string name="tc_extras_no_internet" translatable="false">Internet is not active. Turn on Wi-Fi or mobile data, then tap Open desktop again to finish installing Wayland and microphone support.</string>
     <string name="tc_extras_failed" translatable="false">Installing Wayland and microphone support failed. Check your internet connection, then tap Open desktop again.</string>
-    <string name="tc_repair_running" translatable="false">Checking the system (first run only)…</string>
-    <string name="tc_repair_no_internet" translatable="false">Internet is not active. Turn on Wi-Fi or mobile data, then tap Open desktop again to finish the one-time system repair.</string>
-    <string name="tc_repair_failed" translatable="false">The one-time system repair could not download the files it needs. Check your internet connection, then tap Open desktop again.</string>
     <!-- Controller layar bergaya DroidDeck: warna, mapping tombol, editor posisi -->
     <string name="ctrl_color">Color</string>
     <string name="ctrl_color_hint">Tint of the on-screen buttons</string>
@@ -424,6 +423,7 @@
     <string name="tc_sc_group_display">Graphics and input</string>
     <string name="tc_sc_upscaler_hint">Applies to the Xwayland/Wayland compositor when this app starts. Default follows Settings.</string>
     <string name="tc_sc_turnip_env_hint">Extra Turnip variables for this app (KEY=VALUE separated by spaces), added after the main Turnip variables so they win.</string>
+    <string name="tc_sc_wayland_wsi_sw_hint">Only for .exe apps run through Wine (DXVK): Vulkan presents through software WSI even when DRI3 is on. The setting in Settings is used when this is left on default.</string>
     <string name="tc_sc_dri3_hint">Only changes how this app\'s Vulkan presents (hardware or software WSI). The X server itself keeps following Settings.</string>
     <string name="tc_sc_name">Display name</string>
     <string name="tc_sc_command">Launch command</string>
@@ -503,7 +503,7 @@
     <string name="tc_ui_desktop_wayland_hint">Open desktop exports WAYLAND_DISPLAY so SDL/Vulkan apps draw straight to the compositor (X11 via Xwayland has no DRI3 and fails on Turnip). GTK, Qt, Firefox and Electron stay on X11. Applies on next desktop start.</string>
     <string name="tc_group_logs">Logs</string>
     <string name="tc_ui_launch_log">Launch log (.txt)</string>
-    <string name="tc_ui_launch_log_hint">Writes a new log file for every proot session to Download/Wayland-logs (launch-*.log, next to the Wayland session logs): apps and .exe files started from Shortcut or Open desktop, and Flathub Store setup, installs, removals and updates (launch-*-flatpak-*.log), with their output. Applies from the next container start.</string>
+    <string name="tc_ui_launch_log_hint">Writes a new log file for every proot session to Download/Wayland-logs (launch-*.log, next to the Wayland session logs): apps and .exe files started from Shortcut or Open desktop, with their output. Applies from the next container start.</string>
     <string name="tc_btn_apply">Apply</string>
     <string name="tc_btn_install">Install</string>
     <string name="tc_ctrl_motion_group">Gyro &amp; trackpad</string>
@@ -564,80 +564,6 @@
     <string name="tc_fx_xpp_displayx">DisplayX has no shader pass, so screen effects do nothing there. Use EGL, Old Display or Vulkan for the X++ display mode.</string>
     <string name="tc_fx_xpp_partial">On X++ only HDR effect, brightness, contrast, gamma and saturation work. CAS, debanding and FXAA are not available yet.</string>
     <string name="tc_rs_xpp_unsupported">ReShade shaders are not available on X++ yet (they only run in the Wayland compositor).</string>
-    <string name="tc_nav_flathub">Flathub</string>
-    <string name="tc_fh_title">Flathub Store</string>
-    <string name="tc_fh_subtitle">Install Linux apps from Flathub into the Debian container (ARM64 only)</string>
-    <string name="tc_fh_group">Flathub Store (beta)</string>
-    <string name="tc_fh_toggle">Flathub Store</string>
-    <string name="tc_fh_toggle_hint">Installs Flatpak and the Flathub remote for Debian 13 (trixie) and shows the Flathub tab. Turning it off only hides the tab; installed apps stay.</string>
-    <string name="tc_fh_status">Flatpak</string>
-    <string name="tc_fh_status_ready">Installed</string>
-    <string name="tc_fh_status_missing">Not installed</string>
-    <string name="tc_fh_reinstall">Install or repair Flatpak</string>
-    <string name="tc_fh_run_setup">Run setup</string>
-    <string name="tc_fh_setup_title">Flathub is not set up yet</string>
-    <string name="tc_fh_setup_text">Flatpak and the Flathub remote are installed into the container with apt. This needs internet and runs in the Terminal tab.</string>
-    <string name="tc_fh_setup_button">Install Flathub</string>
-    <string name="tc_fh_setup_started">Setting up Flathub in the Terminal tab…</string>
-    <string name="tc_fh_setup_failed">Flathub setup failed: %1$s</string>
-    <string name="tc_fh_need_system">Install the Linux system first (Open desktop), then try again.</string>
-    <string name="tc_fh_not_ready">Flatpak is not installed yet. Run the Flathub setup first.</string>
-    <string name="tc_fh_prepare_timeout">Preparing the container timed out.</string>
-    <string name="tc_fh_busy">Another Flathub task is still running.</string>
-    <string name="tc_fh_starting">Starting…</string>
-    <string name="tc_fh_working">Working…</string>
-    <string name="tc_fh_exit_status">Flatpak exited with status %1$d (see flatpak-*.log in the flatpak folder).</string>
-    <string name="tc_fh_installing">Installing %1$s</string>
-    <string name="tc_fh_installing_step">Installing %1$s (%2$d of %3$d)</string>
-    <string name="tc_fh_removing">Removing %1$s</string>
-    <string name="tc_fh_removing_step">Removing %1$s (%2$d of %3$d)</string>
-    <string name="tc_fh_updating">Updating %1$s</string>
-    <string name="tc_fh_updating_step">Updating %1$s (%2$d of %3$d)</string>
-    <string name="tc_fh_ref_translations">Translations</string>
-    <string name="tc_fh_ref_graphics">Graphics drivers</string>
-    <string name="tc_fh_ref_codecs">Media codecs</string>
-    <string name="tc_fh_ref_runtime">%1$s runtime</string>
-    <string name="tc_fh_ref_runtime_branch">%1$s runtime %2$s</string>
-    <string name="tc_fh_problem">%1$s: %2$s</string>
-    <string name="tc_fh_updates_check_failed">Could not check for updates.</string>
-    <string name="tc_fh_section_popular">Popular</string>
-    <string name="tc_fh_section_trending">Trending</string>
-    <string name="tc_fh_section_new">New</string>
-    <string name="tc_fh_section_updated">Recently updated</string>
-    <string name="tc_fh_cat_games">Games</string>
-    <string name="tc_fh_cat_audio_video">Audio &amp; Video</string>
-    <string name="tc_fh_cat_graphics">Graphics</string>
-    <string name="tc_fh_cat_internet">Internet</string>
-    <string name="tc_fh_cat_office">Office</string>
-    <string name="tc_fh_cat_developer">Developer tools</string>
-    <string name="tc_fh_cat_education">Education</string>
-    <string name="tc_fh_cat_science">Science</string>
-    <string name="tc_fh_cat_system">System</string>
-    <string name="tc_fh_cat_utilities">Utilities</string>
-    <string name="tc_fh_search_hint">Search Flathub</string>
-    <string name="tc_fh_mode_discover">Discover</string>
-    <string name="tc_fh_mode_installed">Installed</string>
-    <string name="tc_fh_mode_updates">Updates</string>
-    <string name="tc_fh_empty_installed">No Flathub apps installed yet.</string>
-    <string name="tc_fh_no_results">No results.</string>
-    <string name="tc_fh_load_failed">Could not reach Flathub. Check your internet connection.</string>
-    <string name="tc_fh_retry">Retry</string>
-    <string name="tc_fh_check_updates">Check for updates</string>
-    <string name="tc_fh_checking">Checking…</string>
-    <string name="tc_fh_up_to_date">Everything is up to date.</string>
-    <string name="tc_fh_update">Update</string>
-    <string name="tc_fh_update_all">Update all</string>
-    <string name="tc_fh_open">Open</string>
-    <string name="tc_fh_back">Back</string>
-    <string name="tc_fh_installed_badge">Installed</string>
-    <string name="tc_fh_details_failed">Could not load the details.</string>
-    <string name="tc_fh_info">Information</string>
-    <string name="tc_fh_version">Version</string>
-    <string name="tc_fh_license">License</string>
-    <string name="tc_fh_download_size">Download size</string>
-    <string name="tc_fh_installed_size">Installed size</string>
-    <string name="tc_fh_runtime">Runtime</string>
-    <string name="tc_fh_website">Website</string>
 
     <!-- Import data sistem + terminal tanpa sistem -->
     <string name="tc_import_button">Import</string>
