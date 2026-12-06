@@ -246,7 +246,8 @@ private fun DisplayServerGroup(server: String, turnipOn: Boolean, onPick: (Strin
                 Cfg.DISPLAY_XWAYLAND to stringResource(R.string.tc_ui_display_xwayland),
                 Cfg.DISPLAY_WAYLAND to stringResource(R.string.tc_ui_display_wayland),
                 Cfg.DISPLAY_XPP to stringResource(R.string.tc_ui_display_xpp),
-            ),
+            ) + (if (com.example.tiny_computer.x11.TermuxX11.available(androidx.compose.ui.platform.LocalContext.current))
+                listOf(Cfg.DISPLAY_TERMUX to stringResource(R.string.tc_ui_display_termux)) else emptyList()),
             server,
         ) { Cfg.displayServer = it; onPick(it) }
     }

@@ -42,6 +42,11 @@ on:
         required: false
         type: boolean
         default: true
+      build_termux_x11:
+        description: "Bangun libXlorie.so (X server Termux:X11 sebagai library) dan sertakan di APK"
+        required: false
+        type: boolean
+        default: true
       release_tag:
         description: "Tag release di Cateners/tiny_container untuk ambil jniLibs.zip & patch.tar.gz. Default v1.1.0 -- JANGAN pakai 'latest', upstream sudah rename repo & rilis v4.0.0 sudah tidak menyertakan patch.tar.gz lagi."
         required: true
@@ -166,9 +171,72 @@ jobs:
           path: /tmp/zink-dri3-out/*.tzst
           if-no-files-found: error
 
+  # ---- Termux:X11 X server sebagai library (libXlorie.so), TANPA aplikasi Termux:X11 ----
+  # Dibangun dari sumber termux/termux-x11 yang dipin ke satu commit (kelas stub com.termux.x11.* di APK dibuat untuk commit
+  # itu; naikkan pin ini bersama stub bila upstream mengubah JNI). Aplikasi Termux:X11 dari job ini dibuang: hanya
+  # lib/arm64-v8a/libXlorie.so yang diambil. Opsional: bila gagal, APK tetap dibuat tanpa pilihan Display server Termux:X11.
+  termux_x11:
+    name: Termux:X11 library (libXlorie.so)
+    if: ${{ github.event_name == 'push' || inputs.build_termux_x11 }}
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    timeout-minutes: 120
+    env:
+      TERMUX_X11_REV: cde380c2abae8bb54c69eaf983167a8cebbfd047
+    steps:
+      - name: Checkout (untuk hashFiles cache)
+        uses: actions/checkout@v4
+
+      - name: Cache libXlorie.so
+        id: cache
+        uses: actions/cache@v4
+        with:
+          path: /tmp/x11-out
+          key: termux-x11-lib-${{ env.TERMUX_X11_REV }}
+
+      - name: Setup Java 17
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+
+      - name: Setup Android SDK
+        if: steps.cache.outputs.cache-hit != 'true'
+        uses: android-actions/setup-android@v3
+        with:
+          packages: ''
+
+      - name: Ambil sumber termux-x11 (dengan submodule)
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          git clone https://github.com/termux/termux-x11 /tmp/termux-x11
+          cd /tmp/termux-x11
+          git checkout "$TERMUX_X11_REV"
+          git submodule update --init --recursive --jobs 8 --depth 1
+
+      - name: Build libXlorie.so
+        if: steps.cache.outputs.cache-hit != 'true'
+        run: |
+          yes | sdkmanager --licenses > /dev/null || true
+          cd /tmp/termux-x11
+          ./gradlew --no-daemon :lorie-app:assembleStandaloneDebug
+          apk=$(ls lorie-app/build/outputs/apk/standalone/debug/*.apk | head -1)
+          mkdir -p /tmp/x11-out/arm64-v8a /tmp/x11-unzip
+          unzip -o "$apk" 'lib/arm64-v8a/libXlorie.so' -d /tmp/x11-unzip
+          cp /tmp/x11-unzip/lib/arm64-v8a/libXlorie.so /tmp/x11-out/arm64-v8a/
+          ls -lh /tmp/x11-out/arm64-v8a
+
+      - name: Upload libXlorie.so
+        uses: actions/upload-artifact@v4
+        with:
+          name: termux-x11-lib
+          path: /tmp/x11-out/arm64-v8a/libXlorie.so
+          if-no-files-found: error
+
   build:
     # Turnip, Freedreno OpenGL, dan Zink DRI3 opsional: tetap jalan walau job-nya gagal/dilewati.
-    needs: [turnip, freedreno_gl, zink_dri3]
+    needs: [turnip, freedreno_gl, zink_dri3, termux_x11]
     if: ${{ !cancelled() }}
     runs-on: ubuntu-latest
     # Kalau trigger-nya push -> selalu build RELEASE (unsigned kalau secret keystore kosong) & desktop_env xfce.
@@ -294,6 +362,24 @@ jobs:
         run: |
           mkdir -p android/app/src/main/jniLibs/arm64-v8a
           unzip -o /tmp/dl/jniLibs.zip -d android/app/src/main/jniLibs/arm64-v8a
+
+      # ---- libXlorie.so (job termux_x11) -> android/app/src/main/x11-jniLibs ----
+      # Tanpa berkas ini pilihan Display server "Termux:X11" tidak muncul di Pengaturan.
+      - name: Ambil libXlorie.so (Termux:X11)
+        continue-on-error: true
+        uses: actions/download-artifact@v4
+        with:
+          name: termux-x11-lib
+          path: /tmp/x11-dl
+
+      - name: Taruh libXlorie.so ke x11-jniLibs
+        run: |
+          if [ -f /tmp/x11-dl/libXlorie.so ]; then
+            mkdir -p android/app/src/main/x11-jniLibs/arm64-v8a
+            cp /tmp/x11-dl/libXlorie.so android/app/src/main/x11-jniLibs/arm64-v8a/
+          else
+            echo "::warning::libXlorie.so tidak ada; APK tanpa Display server Termux:X11."
+          fi
 
       # ---- Xwayland dengan DRI3 tanpa DRM (extra/xwayland-dri3-nodrm) ----
       # Dibangun di kontainer Debian arm64 (QEMU) dari sumber paket xwayland milik Debian + patch kita, supaya

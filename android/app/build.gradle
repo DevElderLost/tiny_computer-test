@@ -35,6 +35,8 @@ android {
         // libwayland-server.so + libffi.so (prebuilt dari DroidDeck), dipisah dari jniLibs
         // supaya jniLibs.zip dari rilis tiny_container tidak menimpanya.
         main.jniLibs.srcDirs += 'src/main/wayland-jniLibs'
+        // libXlorie.so (X server Termux:X11), disalin oleh job CI termux_x11; kosong bila job itu dilewati
+        main.jniLibs.srcDirs += 'src/main/x11-jniLibs'
     }
 
     defaultConfig {

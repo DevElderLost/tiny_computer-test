@@ -69,7 +69,7 @@ class KeyboardPan(
             tracked = false
         } else if (SceneInput.cursorPosition(pos) >= 2) {
             // posisi kursor: compositor Wayland melaporkan piksel scene x16, server X++ piksel scene
-            val k = if (XppHost.displayAttached) 1f else 16f
+            val k = if (XppHost.displayAttached || com.example.tiny_computer.x11.TermuxX11.displayAttached) 1f else 16f
             val changed = pos[0] != lastX || pos[1] != lastY
             lastX = pos[0]
             lastY = pos[1]

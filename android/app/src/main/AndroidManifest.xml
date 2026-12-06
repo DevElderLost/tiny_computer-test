@@ -69,6 +69,11 @@
             android:name=".Signal9Activity"
             android:exported="true"
             android:theme="@style/Theme.AppCompat.Light.NoActionBar"/>
+        <!-- Server X Termux:X11 (libXlorie.so) di proses sendiri: fatal server tidak mematikan UI -->
+        <service
+            android:name=".x11.TermuxX11Service"
+            android:process=":x11"
+            android:exported="false" />
         <provider
             android:name="com.example.tiny_computer.filepicker.TinyDocumentsProvider"
             android:authorities="com.example.tiny_computer.documents"

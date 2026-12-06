@@ -15,6 +15,8 @@ class MainApplication : Application() {
         super.onCreate()
         TinyEnv.init(this)
         TinyPrefs.init(this)
+        // Proses ":x11" (server X Termux:X11) tidak perlu memasang driver bawaan; itu urusan proses utama
+        if (Application.getProcessName().endsWith(":x11")) return
         // Turnip Mesa tambahan dari APK (assets/linux_turnip) masuk ke daftar driver Linux; idempoten, di luar thread utama.
         Thread { runCatching { VulkanDrivers.installBundledLinux(this) } }.start()
         // Freedreno OpenGL bawaan APK (assets/linux_freedreno_gl); hanya dipasang ke daftar, tetap mati sampai dipilih.

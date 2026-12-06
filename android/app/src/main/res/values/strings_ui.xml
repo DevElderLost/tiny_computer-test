@@ -474,6 +474,7 @@
     <string name="tc_ui_display_xwayland">Xwayland (X11)</string>
     <string name="tc_ui_display_wayland">Wayland (Xwayland + Wayland apps)</string>
     <string name="tc_ui_display_xpp">X++ native X server</string>
+    <string name="tc_ui_display_termux">Termux:X11 X server (library, hanya Open desktop)</string>
     <string name="tc_ui_xpp_backend">X++ renderer</string>
     <string name="tc_ui_xpp_backend_hint">Vulkan draws through a Vulkan swapchain. EGL (OpenGL ES) works on every device. DisplayX uses Android SurfaceControl (Android 10+) for lower latency. Old Display uses the EGL backend with the default Fit view, like Winlator Ludashi. Applies on next desktop start and on the next Shortcut app session.</string>
     <string name="tc_ui_desktop_wayland">Wayland for Vulkan apps in the desktop</string>

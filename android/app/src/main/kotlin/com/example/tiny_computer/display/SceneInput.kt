@@ -1,6 +1,7 @@
 package com.example.tiny_computer.display
 
 import com.droiddeck.launcher.wayland.WaylandCompositor
+import com.example.tiny_computer.x11.TermuxX11
 import com.example.tiny_computer.xpp.XppHost
 
 /**
@@ -19,6 +20,16 @@ object SceneInput {
     const val SCENE_SMOOTH = 9
 
     fun send(kind: Int, a: Int, b: Int) {
+        if (TermuxX11.displayAttached) {
+            when (kind) {
+                SCENE_MOTION -> TermuxX11.moveTo(a, b)
+                SCENE_BUTTON -> TermuxX11.evdevButton(a, b != 0)
+                SCENE_WHEEL -> TermuxX11.wheel(a)
+                SCENE_RELATIVE -> TermuxX11.moveByFixed(a, b)
+                SCENE_SMOOTH -> TermuxX11.smoothScroll(a, b)
+            }
+            return
+        }
         if (!XppHost.displayAttached) {
             WaylandCompositor.nativeSendSceneInput(kind, a, b)
             return
@@ -34,11 +45,13 @@ object SceneInput {
 
     /** [evdev] kode tombol Linux (EvdevKeys); keycode X11 dihitung di [XppHost.key]. */
     fun key(evdev: Int, down: Boolean) {
-        if (XppHost.displayAttached) XppHost.key(evdev, down)
+        if (TermuxX11.displayAttached) TermuxX11.key(evdev, down)
+        else if (XppHost.displayAttached) XppHost.key(evdev, down)
         else WaylandCompositor.nativeSendKey(evdev, if (down) 1 else 0)
     }
 
     /** Posisi kursor (piksel scene) ke [out]; mengembalikan jumlah nilai yang diisi (>= 2 bila tersedia). */
     fun cursorPosition(out: IntArray): Int =
-        if (XppHost.displayAttached) XppHost.cursor(out) else WaylandCompositor.nativeCursorPosition(out)
+        if (TermuxX11.displayAttached) TermuxX11.cursor(out)
+        else if (XppHost.displayAttached) XppHost.cursor(out) else WaylandCompositor.nativeCursorPosition(out)
 }

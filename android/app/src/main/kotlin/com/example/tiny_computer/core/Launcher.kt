@@ -11,6 +11,7 @@ import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import com.example.tiny_computer.display.PadSetup
+import com.example.tiny_computer.x11.TermuxX11
 import com.example.tiny_computer.xpp.XppHost
 import java.io.File
 import kotlin.math.max
@@ -54,6 +55,9 @@ object Launcher {
      * saat desktop menyala baru berlaku pada desktop berikutnya.
      */
     @Volatile var desktopIsXpp = false
+
+    /** Desktop yang berjalan memakai server X Termux:X11 ([Cfg.desktopTermux] saat Open desktop ditekan). */
+    @Volatile var desktopIsTx = false
 
     /** Desktop X++ sedang berjalan: tidak ada compositor Wayland (wayland-0) untuk aplikasi di dalamnya. */
     val xppDesktopActive: Boolean get() = guiStarted && desktopIsXpp
@@ -941,6 +945,7 @@ export PROOT_LOADER_32=${'$'}DATA_DIR/applib/libproot-loader32.so""".trimIndent(
 
     fun guiCommand(ctx: Context, replaceAppSession: Boolean = false): String {
         if (desktopIsXpp) return guiCommandXpp(ctx)
+        if (desktopIsTx) return guiCommandTermux(ctx)
         val (w, h) = displaySize(ctx)
         // Aplikasi Vulkan/SDL di dalam desktop memakai WSI Wayland langsung ke compositor: lewat Xwayland (xcb)
         // Turnip gagal ("demo_select_physical_device"), sedangkan `vkcube --wsi wayland` jalan. Variabel ini
@@ -1031,6 +1036,34 @@ fi
     }
 
     /**
+     * Desktop di atas server X Termux:X11 (libXlorie, proses ":x11"). Soket /tmp/.X11-unix/X4 dibuat server itu
+     * ([TermuxX11.ensureStarted]) sebelum perintah ini ditulis. Termux:X11 mendukung XI2, jadi tanpa workaround
+     * XI2 milik X++; DRI3 tidak diiklankan, sehingga GPU memakai WSI software seperti di X++.
+     */
+    private fun guiCommandTermux(ctx: Context): String {
+        val compEnv = if (Cfg.xfceCompositor) "TINY_XFCE_COMPOSITOR=1 " else ""
+        val gpuEnv = if (Cfg.turnip) "export ${turnipOpt(ctx)} LIBGL_KOPPER_DRI2=true MESA_VK_WSI_DEBUG=sw\n" else ""
+        runCatching {
+            val vnc = File(TinyEnv.containerDir(), "home/tiny/.vnc").apply { mkdirs() }
+            File(vnc, "tiny-session.sh").writeText(Rootfs.asset(ctx, "tiny/xsession.sh"))
+        }
+        return """
+mkdir -p "${'$'}HOME/.vnc"
+export PULSE_SERVER=${pulseServerValue()}
+${ExtraSetup.guardScript()}unset WAYLAND_DISPLAY
+export TINY_NO_WAYLAND=1
+${gpuEnv}rm -f /tmp/.X4-lock
+for i in ${'$'}(seq 1 150); do [ -S /tmp/.X11-unix/X4 ] && break; sleep 0.2; done
+[ -S /tmp/.X11-unix/X4 ] || echo "Termux:X11 socket /tmp/.X11-unix/X4 not found"
+if [ -n "${'$'}TINY_LAUNCH_LOG" ] && [ -w "${'$'}TINY_LAUNCH_LOG" ]; then
+(DISPLAY=:4 ${compEnv}bash "${'$'}HOME/.vnc/tiny-session.sh" xinit/Xsession 2>&1 | tee "${'$'}HOME/.vnc/x.log" >> "${'$'}TINY_LAUNCH_LOG") &
+else
+DISPLAY=:4 ${compEnv}bash "${'$'}HOME/.vnc/tiny-session.sh" xinit/Xsession &> "${'$'}HOME/.vnc/x.log" &
+fi
+""".trimIndent()
+    }
+
+    /**
      * Menulis [command] ke shell kontainer (terminal) supaya prosesnya terlihat di tab Terminal.
      * Kontainer harus sudah berjalan ([isStarted]); pemanggil menyalakannya lewat [Startup.beginForTerminal].
      */
@@ -1067,6 +1100,32 @@ fi
         // Display server dipilih sekali per desktop. X++ harus menyala SESUDAH sesi aplikasi Shortcut berhenti: keduanya
         // memakai /tmp/.X11-unix/X4 dan server X++ tidak pernah menghapus soket yang masih terisi.
         desktopIsXpp = Cfg.desktopXpp
+        desktopIsTx = Cfg.desktopTermux
+        if (desktopIsTx) {
+            // Server X Termux:X11 dinyalakan di thread latar (menunggu service ":x11" tanpa memblokir UI); perintah desktop
+            // ditulis setelah soket X4 siap. guiStarted langsung true supaya layar tidak memulai peluncuran kedua.
+            val (w, h) = displaySize(ctx)
+            guiStarted = true
+            Thread({
+                if (!TermuxX11.ensureStarted(ctx, w, h)) {
+                    val reason = TermuxX11.lastError ?: "unknown error"
+                    LaunchLog.write(containerLog, "desktop", "Termux:X11 gagal dinyalakan: $reason")
+                    desktopIsTx = false
+                    guiStarted = false
+                    mainHandler.post {
+                        android.widget.Toast.makeText(ctx.applicationContext, "Termux:X11 failed to start: $reason", android.widget.Toast.LENGTH_LONG).show()
+                    }
+                    return@Thread
+                }
+                LaunchLog.write(containerLog, "desktop", "Open desktop: Termux:X11 X server + Xsession dinyalakan" +
+                    if (replace) " (menggantikan sesi aplikasi Shortcut)" else "")
+                Cfg.desktopOpenedOnce = true
+                WsiWayland.install()
+                term.writeLine(guiCommand(ctx, replace))
+                term.writeLine("clear")
+            }, "tiny-termux-x11-start").start()
+            return
+        }
         if (desktopIsXpp) {
             val (w, h) = displaySize(ctx)
             if (!XppHost.ensureStarted(ctx, w, h)) {
@@ -1269,6 +1328,8 @@ fi
                 waitGone(killed, 3000)
                 // server X++ ikut dimatikan setelah kliennya (Xsession) hilang; desktop berikutnya membuatnya lagi
                 if (desktopIsXpp) XppHost.stop()
+                if (desktopIsTx) TermuxX11.stop()
+                desktopIsTx = false
                 guiStarted = false
             }
             LaunchLog.write(containerLog, "desktop", "Shutdown: Xwayland + sesi X11 + shell kontainer dihentikan")

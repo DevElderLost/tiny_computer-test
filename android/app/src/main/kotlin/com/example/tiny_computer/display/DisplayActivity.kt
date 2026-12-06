@@ -48,6 +48,7 @@ import com.example.tiny_computer.core.Launcher
 import com.example.tiny_computer.core.NavRequest
 import com.example.tiny_computer.core.ShortcutPrefs
 import com.example.tiny_computer.core.TinyEnv
+import com.example.tiny_computer.x11.TermuxX11
 import com.example.tiny_computer.xpp.XppHost
 import com.example.tiny_computer.ui.TinyTheme
 import java.io.File
@@ -159,6 +160,13 @@ class DisplayActivity : ComponentActivity(), SurfaceHolder.Callback {
      */
     private var useXpp = false
 
+    /** Layar ini menampilkan server X Termux:X11 (hanya Open desktop atau aplikasi di dalam desktop Termux:X11 yang berjalan). */
+    private var useTx = false
+
+    private fun decideTx(): Boolean =
+        if (currentApp == null) (if (Launcher.guiStarted) Launcher.desktopIsTx else Cfg.desktopTermux)
+        else Launcher.guiStarted && Launcher.desktopIsTx
+
     private fun decideXpp(): Boolean =
         if (currentApp == null) (if (Launcher.guiStarted) Launcher.desktopIsXpp else Cfg.desktopXpp)
         else Launcher.shortcutXpp(currentApp)
@@ -180,6 +188,7 @@ class DisplayActivity : ComponentActivity(), SurfaceHolder.Callback {
         window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
         readLaunchIntent(intent)
         useXpp = decideXpp()
+        useTx = decideTx()
         WindowCompat.setDecorFitsSystemWindows(window, false)
         WindowInsetsControllerCompat(window, window.decorView).apply {
             systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -289,7 +298,7 @@ class DisplayActivity : ComponentActivity(), SurfaceHolder.Callback {
             addView(surfaceView, FrameLayout.LayoutParams(-1, -1))
             // kursor rootfs: di atas compositor, di bawah menu; tidak menerima sentuhan
             // X++ menggambar kursor X sendiri di dalam server, jadi CursorView (kursor wl_pointer) tidak dipasang
-            if (!useXpp) {
+            if (!useXpp && !useTx) {
                 val cv = CursorView(this@DisplayActivity, ui) { currentScene() }
                 cursorView = cv
                 addView(cv, FrameLayout.LayoutParams(-1, -1))
@@ -320,7 +329,7 @@ class DisplayActivity : ComponentActivity(), SurfaceHolder.Callback {
         readLaunchIntent(intent)
         // Display server sekarang beda dari yang dipakai layar ini (pengaturan diganti, sesi lama dimulai ulang):
         // layar dibuat ulang supaya memasang Surface ke server yang benar (X++ atau compositor Wayland), bukan layar hitam.
-        if (currentApp != null && decideXpp() != useXpp) {
+        if (currentApp != null && (decideXpp() != useXpp || decideTx() != useTx)) {
             recreate()
             return
         }
@@ -339,7 +348,7 @@ class DisplayActivity : ComponentActivity(), SurfaceHolder.Callback {
         outH = size.second
         ui.sceneW = outW
         ui.sceneH = outH
-        if (surfaceReady && !useXpp) {
+        if (surfaceReady && !useXpp && !useTx) {
             WaylandCompositor.nativeResizeOutput(outW, outH)
             lastOutput = outW to outH
         }
@@ -449,6 +458,7 @@ class DisplayActivity : ComponentActivity(), SurfaceHolder.Callback {
         getSharedPreferences("winlator_controls", MODE_PRIVATE).unregisterOnSharedPreferenceChangeListener(profilePrefsListener)
         profileView?.releaseAll()
         if (useXpp) XppHost.displayAttached = false
+        if (useTx) TermuxX11.displayAttached = false
         stopMotion()
         RumbleReceiver.stop()
         pad?.stop()
@@ -459,6 +469,18 @@ class DisplayActivity : ComponentActivity(), SurfaceHolder.Callback {
     // ------------------------------------------------------------------ Surface / compositor
 
     override fun surfaceCreated(holder: SurfaceHolder) {
+        if (useTx) {
+            // Termux:X11: server X hidup di proses ":x11" dan dinyalakan Launcher.launchGuiBackend; di sini hanya Surface-nya dipasang
+            surfW = 0
+            surfH = 0
+            DisplayFit.softSupported = false // Soft Stretch tidak ada di server ini: dipetakan sebagai Stretch
+            TermuxX11.displayAttached = true
+            TermuxX11.setSurface(holder.surface)
+            SessionState.running = true
+            surfaceReady = true
+            startRequestedSession()
+            return
+        }
         if (useXpp) {
             // X++: server X hidup di proses ini dan dibuat oleh Launcher.launchGuiBackend; di sini hanya Surface-nya dipasang
             surfW = 0
@@ -543,6 +565,12 @@ class DisplayActivity : ComponentActivity(), SurfaceHolder.Callback {
     private var surfH = 0
 
     override fun surfaceChanged(holder: SurfaceHolder, format: Int, width: Int, height: Int) {
+        if (useTx) {
+            surfW = width
+            surfH = height
+            TermuxX11.setSurface(holder.surface, width, height)
+            return
+        }
         if (useXpp) {
             surfW = width
             surfH = height
@@ -556,6 +584,14 @@ class DisplayActivity : ComponentActivity(), SurfaceHolder.Callback {
     }
 
     override fun surfaceDestroyed(holder: SurfaceHolder) {
+        if (useTx) {
+            TermuxX11.displayAttached = false
+            TermuxX11.setSurface(null, 0, 0)
+            surfaceReady = false
+            surfW = 0
+            surfH = 0
+            return
+        }
         if (useXpp) {
             XppHost.displayAttached = false
             XppHost.setSurface(null)
@@ -582,6 +618,13 @@ class DisplayActivity : ComponentActivity(), SurfaceHolder.Callback {
      * pernah kena. Belum ada yang tergambar = ukuran sesi.
      */
     private fun currentScene(): Pair<Int, Int> {
+        if (useTx) {
+            TermuxX11.size?.let { (w, h) ->
+                if (ui.sceneW != w) ui.sceneW = w
+                if (ui.sceneH != h) ui.sceneH = h
+                return w to h
+            }
+        }
         if (useXpp) {
             XppHost.size?.let { (w, h) ->
                 if (ui.sceneW != w) ui.sceneW = w

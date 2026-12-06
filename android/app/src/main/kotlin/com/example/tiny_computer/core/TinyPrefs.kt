@@ -68,6 +68,8 @@ object Cfg {
     const val DISPLAY_XWAYLAND = "xwayland"
     const val DISPLAY_WAYLAND = "wayland"
     const val DISPLAY_XPP = "xpp"
+    /** X server Termux:X11 (libXlorie.so dibundel di APK, tanpa aplikasi Termux:X11). */
+    const val DISPLAY_TERMUX = "termuxx11"
     var defaultContainer: Int
         get() = TinyPrefs.getInt("defaultContainer", 0)
         set(v) = TinyPrefs.setInt("defaultContainer", v)
@@ -227,13 +229,15 @@ object Cfg {
      */
     var displayServer: String
         get() = TinyPrefs.getString("displayServer", if (desktopWayland) DISPLAY_WAYLAND else DISPLAY_XWAYLAND)
-            .let { if (it == DISPLAY_XPP || it == DISPLAY_WAYLAND || it == DISPLAY_XWAYLAND) it else DISPLAY_XWAYLAND }
+            .let { if (it == DISPLAY_XPP || it == DISPLAY_TERMUX || it == DISPLAY_WAYLAND || it == DISPLAY_XWAYLAND) it else DISPLAY_XWAYLAND }
         set(v) {
             TinyPrefs.setString("displayServer", v)
-            if (v != DISPLAY_XPP) desktopWayland = v == DISPLAY_WAYLAND
+            if (v != DISPLAY_XPP && v != DISPLAY_TERMUX) desktopWayland = v == DISPLAY_WAYLAND
         }
     /** True bila desktop memakai X++ (lihat [displayServer]). */
     val desktopXpp: Boolean get() = displayServer == DISPLAY_XPP
+    /** True bila desktop memakai X server Termux:X11 (lihat [displayServer]); hanya untuk Open desktop. */
+    val desktopTermux: Boolean get() = displayServer == DISPLAY_TERMUX
     /**
      * Mode tampilan X++ (sama dengan daftar renderer Winlator Ludashi): [XPP_VULKAN] = Vulkan (swapchain Vulkan),
      * [XPP_EGL] = EGL (GLES, semua perangkat), [XPP_DISPLAYX] = DisplayX (ASurfaceControl, Android 10+),
