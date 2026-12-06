@@ -95,7 +95,6 @@ object TermuxX11 {
                     Log.w(TAG, "proses :x11 berhenti")
                     ready = false
                     service = null
-                    displayAttached = false
                 }
                 override fun onNullBinding(name: ComponentName) { latch.countDown() }
             }
@@ -201,11 +200,16 @@ object TermuxX11 {
         onMain { view?.setViewport(x, y, w, h, sz.first, sz.second) }
     }
 
-    fun stop() = synchronized(lock) { stopLocked() }
+    fun stop() = synchronized(lock) {
+        displayAttached = false
+        stopLocked()
+    }
 
     private fun stopLocked() {
+        // displayAttached sengaja TIDAK diubah di sini: itu milik DisplayActivity (true saat Surface layar ada).
+        // ensureStarted memanggil stopLocked() sesudah surfaceCreated; mereset di sini membuat SceneInput membuang
+        // semua gerakan jari karena mengira layar Termux:X11 tidak terpasang.
         ready = false
-        displayAttached = false
         DisplayFit.softSupported = true
         val v = view
         view = null
