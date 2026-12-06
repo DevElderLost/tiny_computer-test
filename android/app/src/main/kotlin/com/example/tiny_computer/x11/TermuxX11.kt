@@ -44,11 +44,13 @@ object TermuxX11 {
 
     private val main = Handler(Looper.getMainLooper())
     private val lock = Any()
-    private var service: ICmdEntryInterface? = null
+    @Volatile private var service: ICmdEntryInterface? = null
+    /** True setelah server hidup dan klien Lorie terhubung. Surface baru diserahkan ke server hanya sesudahnya. */
+    @Volatile private var ready = false
     private var connection: ServiceConnection? = null
-    private var view: LorieView? = null
-    private var surface: Surface? = null
-    private var cursorSurface: Surface? = null
+    @Volatile private var view: LorieView? = null
+    @Volatile private var surface: Surface? = null
+    @Volatile private var cursorSurface: Surface? = null
     /** Persegi tempat server menggambar layar di dalam Surface: x, y, lebar, tinggi (piksel View). */
     @Volatile var viewport = intArrayOf(0, 0, 0, 0)
         private set
@@ -91,6 +93,7 @@ object TermuxX11 {
                 override fun onServiceConnected(name: ComponentName, b: IBinder?) { binder = b; latch.countDown() }
                 override fun onServiceDisconnected(name: ComponentName) {
                     Log.w(TAG, "proses :x11 berhenti")
+                    ready = false
                     service = null
                     displayAttached = false
                 }
@@ -135,7 +138,9 @@ object TermuxX11 {
             size = w to h
             curX = w / 2
             curY = h / 2
+            ready = true
             surface?.let { pushSurface(it) }
+            cursorSurface?.let { runCatching { service?.cursorWindowChanged(it) } }
             Log.i(TAG, "Termux:X11 server aktif ${w}x$h socket=${sock.path}")
             return true
         }
@@ -147,16 +152,18 @@ object TermuxX11 {
         return false
     }
 
-    /** Surface layar desktop; null saat layar ditutup. Disimpan supaya tetap terpasang pada server yang dibuat sesudahnya. */
+    /**
+     * Surface layar desktop; null saat layar ditutup. Dipanggil dari thread UI: TIDAK boleh mengambil [lock], karena
+     * [ensureStarted] memegangnya sambil menunggu thread UI (callback service dan pembuatan klien Lorie). Surface hanya
+     * disimpan bila server belum siap; [ensureStarted] menyerahkannya begitu siap.
+     */
     fun setSurface(s: Surface?, width: Int = surfW, height: Int = surfH) {
         surface = s
         surfW = width
         surfH = height
-        synchronized(lock) {
-            if (service == null) return
-            if (s != null) pushSurface(s)
-            else runCatching { service?.windowChanged(null) }.onFailure { Log.e(TAG, "windowChanged(null)", it) }
-        }
+        if (!ready) return
+        if (s != null) pushSurface(s)
+        else runCatching { service?.windowChanged(null) }.onFailure { Log.e(TAG, "windowChanged(null)", it) }
     }
 
     private fun pushSurface(s: Surface) {
@@ -171,13 +178,12 @@ object TermuxX11 {
      */
     fun setCursorSurface(s: Surface?) {
         cursorSurface = s
-        synchronized(lock) {
-            runCatching { service?.cursorWindowChanged(s) }.onFailure { Log.e(TAG, "cursorWindowChanged", it) }
-        }
+        if (!ready) return
+        runCatching { service?.cursorWindowChanged(s) }.onFailure { Log.e(TAG, "cursorWindowChanged", it) }
     }
 
     /** Isi [out] (6 angka): x, y, hotspot x, hotspot y, lebar, tinggi bitmap kursor. Thread utama. */
-    fun cursorState(out: IntArray): Boolean = view?.getCursorState(out) == true
+    fun cursorState(out: IntArray): Boolean = ready && view?.getCursorState(out) == true
 
     /** Mode Fit = letterbox dengan rasio asli; Stretch/Soft Stretch = isi seluruh Surface (Soft Stretch tidak didukung server ini). */
     fun applyViewport() {
@@ -198,6 +204,7 @@ object TermuxX11 {
     fun stop() = synchronized(lock) { stopLocked() }
 
     private fun stopLocked() {
+        ready = false
         displayAttached = false
         DisplayFit.softSupported = true
         val v = view
