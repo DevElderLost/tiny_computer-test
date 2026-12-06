@@ -163,6 +163,35 @@ class DisplayActivity : ComponentActivity(), SurfaceHolder.Callback {
     /** Layar ini menampilkan server X Termux:X11 (hanya Open desktop atau aplikasi di dalam desktop Termux:X11 yang berjalan). */
     private var useTx = false
 
+    private var txCursor: SurfaceView? = null
+    private val txCursorState = IntArray(6)
+    private val txCursorPlacer = object : android.view.Choreographer.FrameCallback {
+        override fun doFrame(frameTimeNanos: Long) {
+            placeTxCursor()
+            android.view.Choreographer.getInstance().postFrameCallback(this)
+        }
+    }
+
+    /** Pindahkan SurfaceView kursor ke posisi kursor X (sama dengan LorieView.placeCursor milik Termux:X11). */
+    private fun placeTxCursor() {
+        val c = txCursor ?: return
+        val sz = TermuxX11.size ?: return
+        val vp = TermuxX11.viewport
+        if (vp[2] <= 0 || vp[3] <= 0 || !TermuxX11.cursorState(txCursorState)) return
+        val sx = vp[2] / sz.first.toFloat()
+        val sy = vp[3] / sz.second.toFloat()
+        val w = maxOf(32, (Math.round(txCursorState[4] * sx) + 31) / 32 * 32)
+        val h = maxOf(32, (Math.round(txCursorState[5] * sy) + 31) / 32 * 32)
+        val lp = c.layoutParams
+        if (lp.width != w || lp.height != h) {
+            lp.width = w
+            lp.height = h
+            c.layoutParams = lp
+        }
+        c.translationX = Math.round(vp[0] + (txCursorState[0] - txCursorState[2]) * sx).toFloat()
+        c.translationY = Math.round(vp[1] + (txCursorState[1] - txCursorState[3]) * sy + panY).toFloat()
+    }
+
     private fun decideTx(): Boolean =
         if (currentApp == null) (if (Launcher.guiStarted) Launcher.desktopIsTx else Cfg.desktopTermux)
         else Launcher.guiStarted && Launcher.desktopIsTx
@@ -296,6 +325,22 @@ class DisplayActivity : ComponentActivity(), SurfaceHolder.Callback {
         setContentView(FrameLayout(this).apply {
             setBackgroundColor(0xFF000000.toInt())
             addView(surfaceView, FrameLayout.LayoutParams(-1, -1))
+            // Termux:X11: kursor X digambar server ke SurfaceView kecil sendiri (bukan ke Surface layar)
+            if (useTx) {
+                val c = SurfaceView(this@DisplayActivity).apply {
+                    holder.setFormat(android.graphics.PixelFormat.TRANSLUCENT)
+                    setZOrderMediaOverlay(true)
+                    isClickable = false
+                    isFocusable = false
+                    holder.addCallback(object : SurfaceHolder.Callback {
+                        override fun surfaceCreated(h: SurfaceHolder) {}
+                        override fun surfaceChanged(h: SurfaceHolder, f: Int, w: Int, hh: Int) { TermuxX11.setCursorSurface(h.surface) }
+                        override fun surfaceDestroyed(h: SurfaceHolder) { TermuxX11.setCursorSurface(null) }
+                    })
+                }
+                txCursor = c
+                addView(c, FrameLayout.LayoutParams(32, 32))
+            }
             // kursor rootfs: di atas compositor, di bawah menu; tidak menerima sentuhan
             // X++ menggambar kursor X sendiri di dalam server, jadi CursorView (kursor wl_pointer) tidak dipasang
             if (!useXpp && !useTx) {
@@ -381,6 +426,7 @@ class DisplayActivity : ComponentActivity(), SurfaceHolder.Callback {
         ui.padLayoutRev++
         applyProfileMode()
         resumed = true
+        if (useTx) android.view.Choreographer.getInstance().postFrameCallback(txCursorPlacer)
         syncMotion()
         surfaceView.requestFocus()
         keyboardPan.start()
@@ -389,6 +435,7 @@ class DisplayActivity : ComponentActivity(), SurfaceHolder.Callback {
     override fun onPause() {
         // sensor tidak dibaca saat layar ini tidak tampil
         resumed = false
+        if (useTx) android.view.Choreographer.getInstance().removeFrameCallback(txCursorPlacer)
         keyboardPan.stop()
         directDown = false
         stopMotion()

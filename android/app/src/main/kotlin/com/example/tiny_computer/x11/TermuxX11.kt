@@ -48,6 +48,10 @@ object TermuxX11 {
     private var connection: ServiceConnection? = null
     private var view: LorieView? = null
     private var surface: Surface? = null
+    private var cursorSurface: Surface? = null
+    /** Persegi tempat server menggambar layar di dalam Surface: x, y, lebar, tinggi (piksel View). */
+    @Volatile var viewport = intArrayOf(0, 0, 0, 0)
+        private set
     private var surfW = 0
     private var surfH = 0
     private var curX = 0
@@ -157,8 +161,23 @@ object TermuxX11 {
 
     private fun pushSurface(s: Surface) {
         runCatching { service?.windowChanged(s) }.onFailure { Log.e(TAG, "windowChanged", it) }
+        cursorSurface?.let { runCatching { service?.cursorWindowChanged(it) } }
         applyViewport()
     }
+
+    /**
+     * Surface kecil (SurfaceView transparan) tempat server menggambar kursor X. Seperti di Termux:X11 asli, server TIDAK
+     * menggambar kursor di Surface layar; tanpa Surface ini kursor tidak terlihat.
+     */
+    fun setCursorSurface(s: Surface?) {
+        cursorSurface = s
+        synchronized(lock) {
+            runCatching { service?.cursorWindowChanged(s) }.onFailure { Log.e(TAG, "cursorWindowChanged", it) }
+        }
+    }
+
+    /** Isi [out] (6 angka): x, y, hotspot x, hotspot y, lebar, tinggi bitmap kursor. Thread utama. */
+    fun cursorState(out: IntArray): Boolean = view?.getCursorState(out) == true
 
     /** Mode Fit = letterbox dengan rasio asli; Stretch/Soft Stretch = isi seluruh Surface (Soft Stretch tidak didukung server ini). */
     fun applyViewport() {
@@ -172,6 +191,7 @@ object TermuxX11 {
             val dh = (sz.second * s).roundToInt()
             listOf((vw - dw) / 2, (vh - dh) / 2, dw, dh)
         } else listOf(0, 0, vw, vh)
+        viewport = intArrayOf(x, y, w, h)
         onMain { view?.setViewport(x, y, w, h, sz.first, sz.second) }
     }
 
