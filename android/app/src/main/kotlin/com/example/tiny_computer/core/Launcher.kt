@@ -1038,15 +1038,39 @@ fi
     /**
      * Desktop di atas server X Termux:X11 (libXlorie, proses ":x11"). Soket /tmp/.X11-unix/X4 dibuat server itu
      * ([TermuxX11.ensureStarted]) sebelum perintah ini ditulis. Termux:X11 mendukung XI2, jadi tanpa workaround
-     * XI2 milik X++; DRI3 tidak diiklankan, sehingga GPU memakai WSI software seperti di X++.
+     * XI2 milik X++.
+     *
+     * WSI Vulkan (Turnip, juga untuk Wine/DXVK) TIDAK lagi dipaksa software: dulu `MESA_VK_WSI_DEBUG=sw` selalu diekspor
+     * dengan anggapan Termux:X11 tidak punya DRI3, sehingga DRI3 bawaan Termux:X11 tidak pernah dipakai. Sekarang server
+     * ditanya langsung (assets/tiny/x11-ext-probe.py, QueryExtension "DRI3") sesudah soketnya siap:
+     *  - DRI3 ada   -> WSI DRI3 (MESA_VK_WSI_DEBUG dibuang, juga bila ikut terwarisi dari env kontainer);
+     *  - DRI3 tidak ada -> WSI software (PutImage), tanpa itu swapchain Vulkan/DXVK gagal dibuat;
+     *  - tidak bisa dicek (python3 tidak ada / server diam) -> ikut toggle "Enable DRI3" ([Cfg.dri3]).
+     * Hasilnya dicetak di terminal dan dicatat di log peluncuran ("[tiny] Termux:X11 DRI3=...").
      */
     private fun guiCommandTermux(ctx: Context): String {
         val compEnv = if (Cfg.xfceCompositor) "TINY_XFCE_COMPOSITOR=1 " else ""
-        val gpuEnv = if (Cfg.turnip) "export ${turnipOpt(ctx)} LIBGL_KOPPER_DRI2=true MESA_VK_WSI_DEBUG=sw\n" else ""
+        val gpuEnv = if (Cfg.turnip) "export ${turnipOpt(ctx)} LIBGL_KOPPER_DRI2=true\n" else ""
         runCatching {
             val vnc = File(TinyEnv.containerDir(), "home/tiny/.vnc").apply { mkdirs() }
             File(vnc, "tiny-session.sh").writeText(Rootfs.asset(ctx, "tiny/xsession.sh"))
+            File(vnc, "x11-ext-probe.py").writeText(Rootfs.asset(ctx, "tiny/x11-ext-probe.py"))
         }
+        // Dijalankan setelah soket X4 ada. WSI hanya diatur bila Turnip dipakai; tanpa Turnip hasil probe hanya dicatat.
+        val wsiExport = if (Cfg.turnip)
+            "if [ \"\$tx_dri3\" = 1 ]; then unset MESA_VK_WSI_DEBUG; else export MESA_VK_WSI_DEBUG=sw; fi\n" else ""
+        val dri3Default = if (Cfg.dri3) 1 else 0
+        val wsiPick = """
+tx_dri3=$dri3Default
+tx_src=setting
+if command -v python3 >/dev/null 2>&1 && [ -f "${'$'}HOME/.vnc/x11-ext-probe.py" ]; then
+python3 "${'$'}HOME/.vnc/x11-ext-probe.py" /tmp/.X11-unix/X4 DRI3
+case ${'$'}? in 0) tx_dri3=1; tx_src=server;; 1) tx_dri3=0; tx_src=server;; esac
+fi
+${wsiExport}tx_msg="[tiny] Termux:X11 DRI3=${'$'}tx_dri3 (${'$'}tx_src) MESA_VK_WSI_DEBUG=${'$'}{MESA_VK_WSI_DEBUG:-off}"
+echo "${'$'}tx_msg"
+[ -n "${'$'}TINY_LAUNCH_LOG" ] && [ -w "${'$'}TINY_LAUNCH_LOG" ] && echo "${'$'}tx_msg" >> "${'$'}TINY_LAUNCH_LOG"
+""".trim()
         return """
 mkdir -p "${'$'}HOME/.vnc"
 export PULSE_SERVER=${pulseServerValue()}
@@ -1055,6 +1079,7 @@ export TINY_NO_WAYLAND=1
 ${gpuEnv}rm -f /tmp/.X4-lock
 for i in ${'$'}(seq 1 150); do [ -S /tmp/.X11-unix/X4 ] && break; sleep 0.2; done
 [ -S /tmp/.X11-unix/X4 ] || echo "Termux:X11 socket /tmp/.X11-unix/X4 not found"
+$wsiPick
 if [ -n "${'$'}TINY_LAUNCH_LOG" ] && [ -w "${'$'}TINY_LAUNCH_LOG" ]; then
 (DISPLAY=:4 ${compEnv}bash "${'$'}HOME/.vnc/tiny-session.sh" xinit/Xsession 2>&1 | tee "${'$'}HOME/.vnc/x.log" >> "${'$'}TINY_LAUNCH_LOG") &
 else

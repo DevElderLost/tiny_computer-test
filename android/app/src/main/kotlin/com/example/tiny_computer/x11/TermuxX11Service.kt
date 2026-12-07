@@ -27,7 +27,10 @@ class TermuxX11Service : Service() {
                 Os.setenv("TMPDIR", tmp, true)
                 Os.setenv("XKB_CONFIG_ROOT", xkb, true)
                 Os.setenv("TERMUX_X11_OVERRIDE_PACKAGE", packageName, true)
-                CmdEntryPoint(arrayOf(display, "-ac", "-noreset")).also { server = it }
+                // -extension MIT-SHM: SysV shm tidak bisa di-attach dari proot, jadi Mesa (WSI), Qt dan Wine mencetak
+                // "Failed to attach to x11 shm" / gagal membuat swapchain bila server mengiklankan ekstensi ini. Sama
+                // dengan jalur Xwayland (lihat Launcher.guiCommand). DRI3/Present tidak bergantung pada MIT-SHM.
+                CmdEntryPoint(arrayOf(display, "-ac", "-noreset", "-extension", "MIT-SHM")).also { server = it }
             } catch (t: Throwable) {
                 Log.e(TAG, "X server gagal dinyalakan", t)
                 null
