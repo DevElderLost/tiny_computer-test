@@ -38,7 +38,9 @@ echo "$(date +%H:%M:%S) $EXE ($VERSION, gfx=$GFX, uid $(id -u))"
 export PATH=/system/bin:/system/xbin
 export HOME=$COMPAT WINEPREFIX=$COMPAT/pfx TMPDIR=$RTD XDG_RUNTIME_DIR=$RTD LANG=en_US.UTF-8
 export USER=steamuser LOGNAME=steamuser
-export WINEDEBUG=${WINEDEBUG:-err+all,fixme-all,warn+waylanddrv}
+# +seh dan +loaddll: alamat dan register tiap exception serta basis tiap DLL, untuk memetakan crash (mis. c000001d).
+# Ganti lewat env shortcut WINEDEBUG=err+all,fixme-all bila log terlalu besar.
+export WINEDEBUG=${WINEDEBUG:-err+all,fixme-all,warn+waylanddrv,+seh,+loaddll}
 export WINE_NEW_NDIS=${WINE_NEW_NDIS:-1}
 export XENVIRONMENT=$TOOL/bionic/Xdefaults
 export GST_PLUGIN_SYSTEM_PATH=$PACK/lib/gstreamer-1.0 GST_REGISTRY=$COMPAT/gst-registry.bin GST_REGISTRY_FORK=no
@@ -47,6 +49,20 @@ export SSL_CERT_FILE=$PACK/etc/tls/cert.pem SSL_CERT_DIR=$PACK/etc/tls/certs OPE
 export WINE_ADDITIONAL_CERTS_DIR=$PACK/etc/tls/cert.pem
 export ANDROID_SYSVSHM_SERVER=$COMPAT/.no-sysvshm-server
 [ -n "${TINY_BIONIC_AUDIO:-}" ] && export PULSE_SERVER=tcp:127.0.0.1:$TINY_BIONIC_AUDIO
+
+# Diagnostik CPU: SIGILL (STATUS_ILLEGAL_INSTRUCTION, c000001d) pada program x86 sering berarti CPU ARMv8.0 tanpa atomik LSE
+# (Cortex-A53/A73: Snapdragon 4xx/6xx, mis. 662/665/680/685 dengan Adreno 610) sedangkan paket/FEX memakai instruksi LSE.
+CPU_HW=$(grep -m1 -i '^Hardware' /proc/cpuinfo 2>/dev/null | cut -d: -f2)
+CPU_NOATOM=$(grep -i '^Features' /proc/cpuinfo 2>/dev/null | grep -vcw atomics)
+CPU_FEAT=$(grep -m1 -i '^Features' /proc/cpuinfo 2>/dev/null | cut -d: -f2)
+echo "cpu:${CPU_HW} cores=$(grep -ci '^processor' /proc/cpuinfo 2>/dev/null) fitur:${CPU_FEAT}"
+if [ "${CPU_NOATOM:-0}" -gt 0 ]; then
+  echo "PERINGATAN cpu: $CPU_NOATOM inti TANPA atomik LSE (ARMv8.0); instruksi LSE di FEX/Wine paket ini akan SIGILL"
+else
+  echo "cpu: semua inti punya atomik LSE"
+fi
+# Log FEX ke stderr (ikut ke log ini) bila build FEX mendukung
+export FEX_SILENTLOG=${FEX_SILENTLOG:-0} FEX_OUTPUTLOG=${FEX_OUTPUTLOG:-stderr}
 
 # Sinkronisasi: ntsync ruang-pengguna (Android tanpa /dev/ntsync) dengan esync sebagai cadangan
 export WINENTSYNC=${WINENTSYNC:-1} WINEESYNC=${WINEESYNC:-1}
@@ -57,6 +73,9 @@ export FEX_TSOENABLED=${FEX_TSOENABLED:-1} FEX_VECTORTSOENABLED=${FEX_VECTORTSOE
   FEX_MEMCPYSETTSOENABLED=${FEX_MEMCPYSETTSOENABLED:-0} FEX_HALFBARRIERTSOENABLED=${FEX_HALFBARRIERTSOENABLED:-1} \
   FEX_X87REDUCEDPRECISION=${FEX_X87REDUCEDPRECISION:-1} FEX_MULTIBLOCK=${FEX_MULTIBLOCK:-1} \
   FEX_MAXINST=${FEX_MAXINST:-500} FEX_DISKCACHE=${FEX_DISKCACHE:-1}
+
+echo "fex $(env | grep '^FEX_' | sort | tr '\n' ' ')"
+echo "fex build: $(grep -a -o -m1 'FEX-[0-9][0-9.]*[0-9A-Za-z.+-]*' "$F/lib/wine/aarch64-windows/libarm64ecfex.dll" 2>/dev/null | head -1)"
 
 # ---------------------------------------------------------------- grafis
 # Vulkan: driver Turnip Android (adrenotools) lewat adapter Wayland bionic-vulkan-wrapper milik paket.
