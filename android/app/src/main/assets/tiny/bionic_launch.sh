@@ -134,24 +134,32 @@ dropped() { # nama pola
   for p in $2; do case "$1" in $p) set +f; return 0 ;; esac; done
   set +f; return 1
 }
-link_dir() { # src dst [nama]: tautkan tiap berkas src ke dst; DLL native milik pengguna dibiarkan
-  [ -d "$1" ] || return 0
-  for f in "$1"/*; do
+# Tautan massal: satu `ln`/`rm` untuk puluhan berkas, bukan satu proses per berkas (fork di Android lambat; versi lama
+# butuh puluhan detik dan sesi sudah dimatikan sebelum Wine sempat jalan). DLL native milik pengguna (berkas biasa
+# tanpa penanda "Wine builtin DLL") di tujuan dibiarkan.
+link_dir() { # src dst [pola]: tautkan tiap berkas src ke dst
+  _s=$1 _d=$2 _p=${3:-}
+  [ -d "$_s" ] || return 0
+  _nat=$(grep -L "Wine builtin DLL" "$_d"/* 2>/dev/null | while IFS= read -r _f; do [ -L "$_f" ] || printf '%s\n' "${_f##*/}"; done)
+  _nl='
+'
+  set --
+  _rm=
+  for f in "$_s"/*; do
     [ -f "$f" ] || continue
-    t=$2/${f##*/}
-    if [ -n "${3:-}" ] && dropped "${f##*/}" "$3"; then
-      [ -L "$t" ] && rm -f "$t"
+    b=${f##*/}
+    if [ -n "$_p" ] && dropped "$b" "$_p"; then
+      [ -L "$_d/$b" ] && _rm="$_rm $_d/$b"
       continue
     fi
-    if [ -L "$t" ]; then
-      [ "$(readlink "$t")" = "$f" ] && continue
-      rm -f "$t"
-    elif [ -e "$t" ]; then
-      is_builtin "$t" || continue
-      rm -f "$t"
-    fi
-    ln -s "$f" "$t"
+    case "$_nl$_nat$_nl" in *"$_nl$b$_nl"*) continue ;; esac
+    set -- "$@" "$f"
+    if [ $# -ge 150 ]; then ln -sf "$@" "$_d/"; set --; fi
   done
+  [ $# -gt 0 ] && ln -sf "$@" "$_d/"
+  # shellcheck disable=SC2086
+  [ -n "$_rm" ] && rm -f $_rm
+  return 0
 }
 winpath() { echo "Z:$1" | sed 's#/#\\#g'; }
 # Drive Z: = seluruh Android (/): path /storage/... dan folder kontainer terlihat dari Wine
@@ -186,8 +194,10 @@ prepare_prefix() {
   elif [ -d "$U/xuser" ] && [ ! -L "$U/xuser" ] && [ ! -e "$U/steamuser" ]; then ln -s xuser "$U/steamuser"; fi
   [ -e "$P/dosdevices/c:" ] || ln -s ../drive_c "$P/dosdevices/c:"
   [ -e "$P/dosdevices/z:" ] || ln -s / "$P/dosdevices/z:"
+  echo "$(date +%H:%M:%S) builtin ditautkan; mengimpor desktop.reg"
   wine_ regedit /S "$(winpath "$TOOL/bionic/desktop.reg")"
   wineserver_ -w
+  echo "$(date +%H:%M:%S) desktop.reg selesai"
   echo "$VERSION" > "$P/.tiny-bionic"
   echo "prefix siap"
 }
