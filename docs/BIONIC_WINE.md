@@ -27,3 +27,10 @@ Variabel lain (`FEX_*`, `WINEDEBUG`, ...) di env shortcut juga diteruskan.
 - Sumber turunan DroidDeck berlisensi GPL-3.0; kredit: maxjivi05 (DroidDeck), The412Banner (proton-wine, Bannerlator).
 - Perangkat Adreno 7xx/8xx (Turnip). Android 12+: nonaktifkan batas proses anak (phantom process killer).
 - Belum diuji di perangkat: soket X11 memakai soket abstrak `/tmp/.X11-unix/X4` milik Xwayland.
+
+## Layar hitam pada jalur Wayland langsung
+
+Sesi Shortcut biasa menyalakan Xwayland layar penuh. Di compositor jendela itu menjadi "jendela terbesar": ia menentukan
+ukuran scene dan menutupi jendela Wine, sehingga layar hanya hitam. Untuk shortcut yang berjalan lewat Wine bionic dengan
+jalur Wayland langsung, sesi sekarang dimulai **tanpa Xwayland** (log sesi: "tanpa Xwayland"). Di sesi X++, desktop XFCE,
+atau desktop yang sedang menyala, jalur Wayland langsung otomatis diganti zink (X11 :4) karena di sana layar milik server X.

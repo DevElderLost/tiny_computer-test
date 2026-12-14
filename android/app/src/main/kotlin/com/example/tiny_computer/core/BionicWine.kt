@@ -238,6 +238,44 @@ object BionicWine {
         return out
     }
 
+    private val WINE_BINS = setOf("wine", "wine64")
+    private val ENV_KEY = Regex("^[A-Za-z_][A-Za-z0-9_]*$")
+
+    /** `K=V K=V` (spasi atau baris baru) -> pasangan; sama dengan cara ShortcutRunner membaca env shortcut. */
+    private fun envPairs(env: String): List<Pair<String, String>> =
+        env.trim().split(Regex("\\s+")).mapNotNull { t ->
+            val i = t.indexOf('=')
+            if (i > 0 && ENV_KEY.matches(t.substring(0, i))) t.substring(0, i) to t.substring(i + 1) else null
+        }
+
+    /**
+     * Jalur grafis yang benar-benar dipakai: env shortcut `TINY_BIONIC_GFX` menimpa pengaturan. Jalur Wayland langsung butuh
+     * compositor Wayland sebagai satu-satunya layar, jadi di sesi X++, desktop XFCE, atau desktop yang menyala ([xSession])
+     * dipakai zink (X11 :4). Vortek tanpa ICD bionic jatuh ke Wayland, sama dengan skrip peluncur.
+     */
+    private fun effectiveGfx(ctx: Context, env: String, xSession: Boolean): String {
+        var g = envPairs(env).lastOrNull { it.first == "TINY_BIONIC_GFX" }?.second ?: Cfg.bionicGfx
+        if (g !in GFX_ALL) g = GFX_WAYLAND
+        if (g == GFX_VORTEK && vortekIcd(ctx) == null) g = GFX_WAYLAND
+        if (g == GFX_WAYLAND && xSession) g = GFX_ZINK
+        return g
+    }
+
+    /**
+     * true bila [appId] akan jalan lewat bionic dengan Wayland langsung. Sesi Shortcut seperti itu TIDAK boleh menyalakan
+     * Xwayland: jendela Xwayland layar penuh (hitam) menjadi "jendela terbesar" compositor, mengatur ukuran scene, dan
+     * menutupi jendela Wine; layar hanya hitam. Dipakai Launcher untuk membuat sesi tanpa Xwayland.
+     */
+    fun usesDirectWayland(ctx: Context, appId: String?, xpp: Boolean, deskMode: Boolean): Boolean {
+        if (appId == null || !Cfg.bionicWine || toolDir(ctx) == null) return false
+        val app = DesktopApps.find(appId) ?: return false
+        val s = ShortcutPrefs.get(appId)
+        val w = words(ShortcutRunner.effectiveCommand(app, s))
+        if (w.size < 2 || w[0].substringAfterLast('/') !in WINE_BINS) return false
+        val xSession = xpp || deskMode || Launcher.guiStarted
+        return effectiveGfx(ctx, ShortcutRunner.effectiveEnv(app, s), xSession) == GFX_WAYLAND
+    }
+
     /**
      * Skrip sh host untuk [appId], atau null bila shortcut ini tidak lewat jalur bionic (saklar mati, paket belum
      * terpasang, atau perintahnya bukan `wine ...`). Dipakai Launcher sebagai pengganti proot aplikasi.
@@ -249,7 +287,7 @@ object BionicWine {
         var cmd = ShortcutRunner.effectiveCommand(app, s)
         if (s.args.isNotBlank()) cmd += " " + s.args.trim()
         val w = words(cmd)
-        if (w.size < 2 || w[0].substringAfterLast('/') !in setOf("wine", "wine64")) return null
+        if (w.size < 2 || w[0].substringAfterLast('/') !in WINE_BINS) return null
         val prog = w.drop(1)
         val exe = if (prog[0].startsWith("/")) hostPath(prog[0]) else prog[0]
         val dir = s.workDir.trim().ifEmpty { app.path }
@@ -260,7 +298,7 @@ object BionicWine {
         if (!script.isFile || script.readText() != body) script.writeText(body)
         script.setReadable(true, false)
 
-        val gfx = Cfg.bionicGfx.takeIf { it in GFX_ALL } ?: GFX_WAYLAND
+        val gfx = effectiveGfx(ctx, ShortcutRunner.effectiveEnv(app, s), xpp || Launcher.guiStarted || Launcher.appSessionDesktop)
         val env = ArrayList<Pair<String, String>>()
         env += "TINY_BIONIC_TOOL" to tool.absolutePath
         env += "TINY_BIONIC_COMPAT" to File(root(ctx), "compat/default").absolutePath
@@ -291,11 +329,7 @@ object BionicWine {
             if (i > 0) env += kv.substring(0, i) to kv.substring(i + 1)
         }
         // env shortcut terakhir: menimpa bawaan di atas (mis. TINY_BIONIC_GFX=zink, FEX_*, WINEDEBUG)
-        for (line in ShortcutRunner.effectiveEnv(app, s).lineSequence()) {
-            val t = line.trim()
-            val i = t.indexOf('=')
-            if (i > 0 && Regex("^[A-Za-z_][A-Za-z0-9_]*$").matches(t.substring(0, i))) env += t.substring(0, i) to t.substring(i + 1)
-        }
+        env += envPairs(ShortcutRunner.effectiveEnv(app, s))
 
         val sb = StringBuilder()
         for ((k, v) in env) sb.append("export ").append(k).append('=').append(q(v)).append('\n')

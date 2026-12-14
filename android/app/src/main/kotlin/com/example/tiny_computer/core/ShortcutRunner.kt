@@ -794,6 +794,7 @@ exec sh -c "${'$'}TINY_CMD"
      */
     fun prepareSession(ctx: Context, size: Pair<Int, Int>, withWm: Boolean = true, xpp: Boolean = false, desktop: Boolean = false,
         wayland: Boolean = false, compositor: Boolean = Cfg.xfceCompositor, qtGpu: Boolean = Cfg.xppQtGpu,
+        noX: Boolean = false,
     ): String {
         val (w, h) = size
         // [desktop] true: setelah server X menyala, sesi XFCE penuh (Xsession yang sama dengan Open desktop: xfwm4, panel, wallpaper)
@@ -857,7 +858,11 @@ exec sh -c "${'$'}TINY_CMD"
         val wmEnv = if (xpp) {
             "unset WAYLAND_DISPLAY\nexport TINY_NO_WAYLAND=1 GDK_CORE_DEVICE_EVENTS=1 QT_XCB_NO_XI2=1\n"
         } else ""
-        val serverTail = if (xpp) {
+        // noX: Wine bionic Wayland langsung. Tanpa Xwayland (jendela hitamnya menutupi jendela Wine di compositor); proot sesi
+        // hanya dijaga hidup supaya siklus hidup sesi (idle, stop) tetap sama.
+        val serverTail = if (noX) {
+            "echo \"[tiny] sesi tanpa Xwayland: Wine bionic memakai Wayland langsung\" > \"\$HOME/.vnc/xwayland.log\"\nwhile :; do sleep 3600; done\n"
+        } else if (xpp) {
             "i=0; while [ \$i -lt 150 ] && [ ! -S /tmp/.X11-unix/X4 ]; do sleep 0.2; i=\$((i+1)); done\n" +
                 "echo \"[tiny] sesi X++ aktif ${w}x$h\" > \"\$HOME/.vnc/xwayland.log\"\n" +
                 "while [ -S /tmp/.X11-unix/X4 ]; do sleep 2; done\n"
@@ -869,7 +874,7 @@ exec sh -c "${'$'}TINY_CMD"
             """
 #!/bin/sh
 mkdir -p "${'$'}HOME/.vnc"
-${if (xpp) "" else "command -v Xwayland >/dev/null 2>&1 || { echo \"Xwayland belum terpasang\"; exit 1; }\n"}${cleanSock}
+${if (xpp || noX) "" else "command -v Xwayland >/dev/null 2>&1 || { echo \"Xwayland belum terpasang\"; exit 1; }\n"}${cleanSock}
 ${waitWayland}rm -f "${'$'}HOME/.vnc/no-wm"
 ${noWm}# window manager (title bar + tombol tutup/maksimalkan/kecilkan) untuk aplikasi Shortcut.
 # Berkas ~/.vnc/no-wm (dibuat aplikasi Wine) = window manager dijeda; aplikasi Linux menghapusnya agar WM menyala lagi.

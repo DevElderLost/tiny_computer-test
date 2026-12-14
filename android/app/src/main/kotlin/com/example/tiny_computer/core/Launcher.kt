@@ -79,6 +79,8 @@ object Launcher {
     @Volatile var appSessionBackend = Cfg.XPP_EGL
     @Volatile var appSessionComp = false
     @Volatile var appSessionWayland = false
+    /** Sesi Shortcut dimulai tanpa Xwayland (Wine bionic Wayland langsung). */
+    @Volatile var appSessionNoX = false
     /** Present mode dan batas FPS yang dipakai server X++ sesi aplikasi yang berjalan. */
     @Volatile var appSessionPresent = 0
     @Volatile var appSessionFps = 0
@@ -134,7 +136,9 @@ object Launcher {
         if (guiStarted || !appSessionStarted || appsBusy()) return false
         // pengaturan desktop aplikasi yang akan dibuka ([appId], atau pengaturan utama bila null) dibandingkan dengan sesi hidup
         val wantXpp = ShortcutPrefs.displayServer(appId) == Cfg.DISPLAY_XPP
-        return appSessionXpp != wantXpp ||
+        val wantDesk = ShortcutPrefs.desktopMode(appId)
+        val noXChanged = appId != null && appSessionNoX != (!wantXpp && !wantDesk && BionicWine.usesDirectWayland(TinyEnv.app, appId, wantXpp, wantDesk))
+        return noXChanged || appSessionXpp != wantXpp ||
             appSessionDesktop != ShortcutPrefs.desktopMode(appId) ||
             (wantXpp && (appSessionBackend != ShortcutPrefs.xppBackend(appId) ||
                 appSessionPresent != ShortcutPrefs.presentMode(appId) || appSessionFps != ShortcutPrefs.fpsLimit(appId) ||
@@ -1515,6 +1519,8 @@ fi
             appSessionDisplayXPlus = displayXPlus
             appSessionComp = comp
             appSessionWayland = wayland
+            val noX = !xpp && !deskMode && BionicWine.usesDirectWayland(ctx, appId, xpp, deskMode)
+            appSessionNoX = noX
             if (xpp) {
                 // X++ native X server dari proses aplikasi (sama dengan Open desktop): mode tampilan = Cfg.xppBackend
                 // (Vulkan, EGL, DisplayX, Old Display). Harus menyala SEBELUM proot sesi dan aplikasi: soket X4 dibuat di sini.
@@ -1538,7 +1544,8 @@ fi
                 appSessionXpp = true
             } else {
                 appSessionXpp = false
-                LaunchLog.write(sLog, "session", "sesi aplikasi Shortcut dimulai (Xwayland ${size.first}x${size.second}), dipicu oleh $appId")
+                LaunchLog.write(sLog, "session", if (noX) "sesi aplikasi Shortcut dimulai tanpa Xwayland (Wine bionic Wayland langsung), dipicu oleh $appId"
+                    else "sesi aplikasi Shortcut dimulai (Xwayland ${size.first}x${size.second}), dipicu oleh $appId")
             }
             appSessionDesktop = deskMode
             // sesi yang dimulai aplikasi Wine (.exe) mulai tanpa window manager (layar penuh); aplikasi Linux menyalakannya lagi.
@@ -1546,7 +1553,7 @@ fi
             val withWm = deskMode || !ShortcutRunner.isWineApp(appId)
             if (!withWm) LaunchLog.write(sLog, "session", "window manager dijeda (sesi dimulai aplikasi Wine, layar penuh)")
             if (deskMode) LaunchLog.write(sLog, "session", "desktop XFCE lengkap dinyalakan; hanya $appId yang dijalankan di dalamnya")
-            val session = spawnDetached(appProotScript(ctx, ShortcutRunner.prepareSession(ctx, size, withWm, xpp, deskMode, wayland, comp, qtGpu), killOnExit = true, log = sLog), "TinyAppSession")
+            val session = spawnDetached(appProotScript(ctx, ShortcutRunner.prepareSession(ctx, size, withWm, xpp, deskMode, wayland, comp, qtGpu, noX), killOnExit = true, log = sLog), "TinyAppSession")
             appSession = session
             // Xwayland mati sendiri (crash): aplikasinya ikut putus, tutup sesi dan kembali ke Shortcut
             watch("tiny-session-wait") {
@@ -1597,7 +1604,7 @@ fi
             val ready = File(TinyEnv.containerDir(), "home/tiny/.vnc/${ShortcutRunner.DESKTOP_READY_FILE}")
             val end = SystemClock.elapsedRealtime() + if (deskMode) 70_000 else 40_000
             while (SystemClock.elapsedRealtime() < end && appPhase == AppPhase.STARTING && myEpoch == epoch && proc.isAlive) {
-                if (!sock.exists()) advanceStage(1)
+                if (!appSessionNoX && !sock.exists()) advanceStage(1)
                 else if (deskMode && !ready.exists()) advanceStage(2)
                 else if (!appsBusy()) advanceStage(2)
                 else break
@@ -1639,6 +1646,7 @@ fi
         appSessionDesktop = false
         appSessionComp = false
         appSessionWayland = false
+        appSessionNoX = false
         // Xwayland + window manager (proot sesi) tetap hidup selama fase ini: aplikasi butuh X untuk menutup jendelanya.
         if (graceful) runCatching { closeGracefully(appRoots, log) }.onFailure { Log.w("Launcher", "closeGracefully", it) }
         stopStage(2)
