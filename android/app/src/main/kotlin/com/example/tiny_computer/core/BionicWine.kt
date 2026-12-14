@@ -1,0 +1,308 @@
+package com.example.tiny_computer.core
+
+import android.content.Context
+import android.util.Log
+import com.example.tiny_computer.display.TurnipLoader
+import com.example.tiny_computer.vortek.VortekRenderer
+import org.json.JSONArray
+import org.json.JSONObject
+import java.io.File
+import java.io.IOException
+import java.net.HttpURLConnection
+import java.net.URL
+import java.security.MessageDigest
+
+/**
+ * Wine/Proton bionic (paket DroidDeck-Bionic, tools/bionic-runtime di DroidDeck) untuk program Windows (.exe).
+ * Berbeda dari Wine glibc di kontainer, prosesnya dijalankan langsung di Android lewat /system/bin/sh + linker64,
+ * tanpa proot (tanpa biaya ptrace per syscall). Kontainer tetap menyediakan Xwayland dan compositor; Wine bionic
+ * hanya memakai soketnya di folder tmp kontainer.
+ *
+ * Jalur grafis ([Cfg.bionicGfx], bisa ditimpa per shortcut dengan baris env TINY_BIONIC_GFX=...):
+ *  - [GFX_WAYLAND] (bawaan): winewayland.drv langsung ke compositor aplikasi, Vulkan lewat adapter Wayland di atas Turnip.
+ *  - [GFX_ZINK]: X11 lewat Xwayland, Direct3D 8-11 lewat WineD3D (OpenGL) di Mesa Zink.
+ *  - [GFX_VORTEK]: Vulkan lewat renderer Vortek yang sudah ada. Butuh klien Vortek versi bionic (lihat [vortekIcd]);
+ *    tanpa itu skrip jatuh ke jalur Wayland.
+ */
+object BionicWine {
+    private const val TAG = "BionicWine"
+    const val GFX_WAYLAND = "wayland"
+    const val GFX_ZINK = "zink"
+    const val GFX_VORTEK = "vortek"
+    val GFX_ALL = listOf(GFX_WAYLAND, GFX_ZINK, GFX_VORTEK)
+
+    private const val RELEASES = "https://api.github.com/repos/Droid-Deck/DroidDeck-Proton/releases?per_page=30"
+    private val ASSET = Regex("^DroidDeck-Bionic-.*aarch64\\.tar\\.(gz|xz)$")
+    private const val WINE_REL = "files/lib/wine/aarch64-unix/wine"
+
+    fun root(ctx: Context) = File(ctx.filesDir, "bionic")
+
+    /** Folder paket terpasang (yang terbaru bila ada beberapa), atau null. */
+    fun toolDir(ctx: Context): File? =
+        root(ctx).listFiles { f -> f.isDirectory && f.name.startsWith("DroidDeck-Bionic") && File(f, WINE_REL).isFile }
+            ?.maxByOrNull { it.lastModified() }
+
+    fun installed(ctx: Context) = toolDir(ctx) != null
+
+    /** Dipakai untuk shortcut .exe: saklar menyala dan paket terpasang. */
+    fun ready(ctx: Context) = Cfg.bionicWine && installed(ctx)
+
+    /** Manifest ICD klien Vortek bionic bila ada (bionic/vortek/libvulkan_vortek.so); null bila tidak terpasang. */
+    fun vortekIcd(ctx: Context): File? {
+        val lib = File(root(ctx), "vortek/libvulkan_vortek.so")
+        if (!lib.isFile) return null
+        val icd = File(root(ctx), "vortek/vortek_icd.json")
+        val json = """{"file_format_version":"1.0.0","ICD":{"library_path":"${lib.absolutePath}","api_version":"1.3.0"}}"""
+        if (!icd.isFile || icd.readText() != json) icd.writeText(json)
+        return icd
+    }
+
+    // ------------------------------------------------------------------ pasang / hapus
+
+    class Asset(val tag: String, val name: String, val url: String, val size: Long, val sumUrl: String?)
+
+    private fun open(url: String): HttpURLConnection = (URL(url).openConnection() as HttpURLConnection).apply {
+        connectTimeout = 15_000
+        readTimeout = 30_000
+        instanceFollowRedirects = true
+        setRequestProperty("User-Agent", "tiny-computer")
+        setRequestProperty("Accept", "application/vnd.github+json")
+    }
+
+    private fun text(url: String): String {
+        val c = open(url)
+        try {
+            if (c.responseCode != 200) throw IOException("HTTP ${c.responseCode} dari $url")
+            return c.inputStream.bufferedReader().readText()
+        } finally { c.disconnect() }
+    }
+
+    /** Rilis DroidDeck-Bionic terbaru (prarilis ikut dihitung, seperti DroidDeck sendiri). */
+    fun latestAsset(): Asset {
+        val arr = JSONArray(text(RELEASES))
+        var best: Asset? = null
+        var bestAt = ""
+        for (i in 0 until arr.length()) {
+            val r = arr.getJSONObject(i)
+            if (r.optBoolean("draft")) continue
+            val at = r.optString("published_at")
+            if (at <= bestAt) continue
+            val assets = r.optJSONArray("assets") ?: continue
+            val list = (0 until assets.length()).map { assets.getJSONObject(it) }
+            val a = list.firstOrNull { ASSET.containsMatchIn(it.optString("name")) } ?: continue
+            val stem = a.getString("name").removeSuffix(".tar.xz").removeSuffix(".tar.gz")
+            val sum = list.firstOrNull { it.optString("name").startsWith(stem) && it.optString("name").contains("sha512") }
+            best = Asset(r.optString("tag_name"), a.getString("name"), a.getString("browser_download_url"), a.optLong("size"),
+                sum?.optString("browser_download_url"))
+            bestAt = at
+        }
+        return best ?: throw IOException("Tidak ada rilis DroidDeck-Bionic-*-aarch64 di Droid-Deck/DroidDeck-Proton")
+    }
+
+    private fun sha512(f: File): String {
+        val md = MessageDigest.getInstance("SHA-512")
+        f.inputStream().use { s ->
+            val buf = ByteArray(1 shl 16)
+            while (true) { val n = s.read(buf); if (n < 0) break; md.update(buf, 0, n) }
+        }
+        return md.digest().joinToString("") { "%02x".format(it) }
+    }
+
+    private fun download(url: String, dest: File, total: Long, progress: (Int) -> Unit) {
+        val c = open(url)
+        try {
+            if (c.responseCode != 200) throw IOException("HTTP ${c.responseCode} saat mengunduh")
+            val size = if (c.contentLengthLong > 0) c.contentLengthLong else total
+            var done = 0L
+            var last = -1
+            c.inputStream.use { i ->
+                dest.outputStream().use { o ->
+                    val buf = ByteArray(1 shl 16)
+                    while (true) {
+                        val n = i.read(buf)
+                        if (n < 0) break
+                        o.write(buf, 0, n)
+                        done += n
+                        val pct = if (size > 0) (done * 100 / size).toInt().coerceIn(0, 100) else 0
+                        if (pct != last) { last = pct; progress(pct) }
+                    }
+                }
+            }
+        } finally { c.disconnect() }
+    }
+
+    /** tar langsung dulu (cepat); bila gagal (mis. hardlink ditolak Android) ulang lewat proot --link2symlink seperti rootfs. */
+    private fun extract(archive: File, dest: File, xz: Boolean) {
+        val data = TinyEnv.dataPath
+        val tar = "$data/bin/tar x${if (xz) "J" else "z"} --delay-directory-restore --preserve-permissions " +
+            "-C ${dest.absolutePath} -f ${archive.absolutePath}"
+        var last = ""
+        for (cmd in listOf(tar, "$data/bin/proot --link2symlink sh -c \"$tar\"")) {
+            dest.deleteRecursively(); dest.mkdirs()
+            val pb = ProcessBuilder("/system/bin/sh", "-c", cmd).directory(File(data)).redirectErrorStream(true)
+            pb.environment().apply {
+                put("PATH", "$data/bin:${get("PATH") ?: "/system/bin"}")
+                put("LD_LIBRARY_PATH", "$data/lib")
+                put("PROOT_TMP_DIR", "$data/tmp")
+                put("PROOT_LOADER", "$data/bin/loader")
+            }
+            val p = pb.start()
+            val out = p.inputStream.bufferedReader().readText()
+            if (p.waitFor() == 0) return
+            last = out.takeLast(300)
+        }
+        throw IOException("tar gagal: $last")
+    }
+
+    /** Mengunduh, memverifikasi sha512, dan memasang paket terbaru. Blokir: panggil dari thread latar. Mengembalikan nama paket. */
+    fun install(ctx: Context, progress: (String) -> Unit): String {
+        val asset = latestAsset()
+        val sumUrl = asset.sumUrl ?: throw IOException("Rilis ${asset.tag} tanpa berkas checksum sha512; dibatalkan")
+        val root = root(ctx).apply { mkdirs() }
+        val archive = File(root, "download.tmp")
+        val staging = File(root, ".staging")
+        try {
+            progress("Mengunduh ${asset.name}")
+            download(asset.url, archive, asset.size) { progress("Mengunduh ${asset.name}: $it%") }
+            progress("Memeriksa checksum")
+            val expected = Regex("(?i)\\b[0-9a-f]{128}\\b").find(text(sumUrl))?.value
+                ?: throw IOException("Berkas checksum tidak berisi sha512")
+            if (!sha512(archive).equals(expected, ignoreCase = true)) throw IOException("Checksum tidak cocok; unduhan dibuang")
+            progress("Mengekstrak (beberapa menit)")
+            staging.deleteRecursively(); staging.mkdirs()
+            extract(archive, staging, asset.name.endsWith(".xz"))
+            val top = staging.listFiles()?.singleOrNull { it.isDirectory && File(it, WINE_REL).isFile }
+                ?: throw IOException("Isi paket tidak dikenali (tidak ada $WINE_REL)")
+            root.listFiles()?.filter { it.isDirectory && it.name.startsWith("DroidDeck-Bionic") }?.forEach { it.deleteRecursively() }
+            if (!top.renameTo(File(root, top.name))) throw IOException("Gagal memindahkan paket ke ${root.path}")
+            File(root, top.name).setLastModified(System.currentTimeMillis())
+            Log.i(TAG, "terpasang ${top.name}")
+            return top.name
+        } finally {
+            archive.delete()
+            staging.deleteRecursively()
+        }
+    }
+
+    /** Menghapus paket dan prefix (data game di prefix ikut hilang). */
+    fun remove(ctx: Context) {
+        killAll(ctx)
+        root(ctx).listFiles()?.filter { it.name.startsWith("DroidDeck-Bionic") }?.forEach { it.deleteRecursively() }
+        File(root(ctx), "compat").deleteRecursively()
+    }
+
+    // ------------------------------------------------------------------ jalankan
+
+    private fun q(s: String) = "'" + s.replace("'", "'\\''") + "'"
+
+    /** Path guest (di dalam proot) -> path host Android, sesuai --mount pada perintah boot kontainer. */
+    fun hostPath(guest: String): String {
+        val data = TinyEnv.dataPath
+        val sd = "/storage/self/primary"
+        val maps = listOf(
+            "/media/sd" to sd,
+            "/home/tiny/Public" to "$data/share",
+            "/home/tiny/Pictures" to "$sd/Pictures",
+            "/home/tiny/Music" to "$sd/Music",
+            "/home/tiny/Videos" to "$sd/Movies",
+            "/home/tiny/Downloads" to "$sd/Download",
+            "/home/tiny/Photos" to "$sd/DCIM",
+            "/home/tiny/Documents" to "$sd/Documents",
+            "/home/tiny/.local/share/tiny" to "$data/tiny",
+        )
+        for ((g, h) in maps) if (guest == g || guest.startsWith("$g/")) return h + guest.removePrefix(g)
+        if (listOf("/storage/", "/sdcard", "/data/", "/system/").any { guest.startsWith(it) }) return guest
+        return File(TinyEnv.containerDir(), guest.removePrefix("/")).path
+    }
+
+    private fun words(cmd: String): List<String> {
+        val out = ArrayList<String>()
+        var i = 0
+        while (i < cmd.length) {
+            while (i < cmd.length && cmd[i].isWhitespace()) i++
+            if (i >= cmd.length) break
+            val (e, t) = ShortcutRunner.shToken(cmd, i)
+            out += t
+            i = e
+        }
+        return out
+    }
+
+    /**
+     * Skrip sh host untuk [appId], atau null bila shortcut ini tidak lewat jalur bionic (saklar mati, paket belum
+     * terpasang, atau perintahnya bukan `wine ...`). Dipakai Launcher sebagai pengganti proot aplikasi.
+     */
+    fun hostScript(ctx: Context, appId: String, xpp: Boolean): String? {
+        val tool = toolDir(ctx)?.takeIf { Cfg.bionicWine } ?: return null
+        val app = DesktopApps.find(appId) ?: return null
+        val s = ShortcutPrefs.get(appId)
+        var cmd = ShortcutRunner.effectiveCommand(app, s)
+        if (s.args.isNotBlank()) cmd += " " + s.args.trim()
+        val w = words(cmd)
+        if (w.size < 2 || w[0].substringAfterLast('/') !in setOf("wine", "wine64")) return null
+        val prog = w.drop(1)
+        val exe = if (prog[0].startsWith("/")) hostPath(prog[0]) else prog[0]
+        val dir = s.workDir.trim().ifEmpty { app.path }
+        val work = if (dir.startsWith("/")) hostPath(dir) else ""
+
+        val script = File(ctx.filesDir, "tiny/bionic_launch.sh").apply { parentFile?.mkdirs() }
+        val body = Rootfs.asset(ctx, "tiny/bionic_launch.sh")
+        if (!script.isFile || script.readText() != body) script.writeText(body)
+        script.setReadable(true, false)
+
+        val gfx = Cfg.bionicGfx.takeIf { it in GFX_ALL } ?: GFX_WAYLAND
+        val env = ArrayList<Pair<String, String>>()
+        env += "TINY_BIONIC_TOOL" to tool.absolutePath
+        env += "TINY_BIONIC_COMPAT" to File(root(ctx), "compat/default").absolutePath
+        env += "TINY_BIONIC_RUNTIME" to TinyEnv.runtimeDir().absolutePath
+        env += "TINY_BIONIC_EXE" to exe
+        env += "TINY_BIONIC_GFX" to gfx
+        env += "TINY_BIONIC_AUDIO" to Cfg.defaultAudioPort.toString()
+        env += "TINY_BIONIC_DISPLAY" to ":4"
+        if (work.isNotEmpty()) env += "TINY_BIONIC_WORKDIR" to work
+        runCatching {
+            val loader = TurnipLoader(ctx)
+            loader.install(ShortcutPrefs.androidDriver(appId))?.let { id ->
+                env += "TINY_BIONIC_DRV" to loader.driverPath(id)
+                loader.libraryName(id)?.let { env += "TINY_BIONIC_DRVLIB" to it }
+            }
+        }.onFailure { Log.w(TAG, "driver Turnip", it) }
+        if (gfx == GFX_VORTEK) {
+            vortekIcd(ctx)?.let { icd ->
+                if (VortekRenderer.ensureStarted(ctx, xpp)) {
+                    env += "TINY_BIONIC_VORTEK_ICD" to icd.absolutePath
+                    env += "TINY_BIONIC_VORTEK_SOCK" to VortekRenderer.socketFile().absolutePath
+                }
+            }
+        }
+        // controller virtual (libfakeinput): variabel yang sama dengan guest, path-nya path host sehingga berlaku apa adanya
+        runCatching { Launcher.padResult(ctx).env }.getOrDefault(emptyList()).forEach { kv ->
+            val i = kv.indexOf('=')
+            if (i > 0) env += kv.substring(0, i) to kv.substring(i + 1)
+        }
+        // env shortcut terakhir: menimpa bawaan di atas (mis. TINY_BIONIC_GFX=zink, FEX_*, WINEDEBUG)
+        for (line in ShortcutRunner.effectiveEnv(app, s).lineSequence()) {
+            val t = line.trim()
+            val i = t.indexOf('=')
+            if (i > 0 && Regex("^[A-Za-z_][A-Za-z0-9_]*$").matches(t.substring(0, i))) env += t.substring(0, i) to t.substring(i + 1)
+        }
+
+        val sb = StringBuilder()
+        for ((k, v) in env) sb.append("export ").append(k).append('=').append(q(v)).append('\n')
+        sb.append("exec /system/bin/sh ").append(q(script.absolutePath))
+        for (a in prog.drop(1)) sb.append(' ').append(q(a))
+        return sb.toString()
+    }
+
+    /** Mematikan semua proses Wine bionic prefix kita (wineserver melepas diri dari pohon proses peluncur). */
+    fun killAll(ctx: Context = TinyEnv.app) {
+        val mark = "WINEPREFIX=${File(root(ctx), "compat/default/pfx").absolutePath}"
+        val me = android.os.Process.myPid()
+        File("/proc").listFiles()?.forEach { d ->
+            val pid = d.name.toIntOrNull() ?: return@forEach
+            if (pid == me) return@forEach
+            val hit = runCatching { File(d, "environ").readBytes().toString(Charsets.ISO_8859_1).split('\u0000').contains(mark) }.getOrDefault(false)
+            if (hit) runCatching { android.system.Os.kill(pid, android.system.OsConstants.SIGKILL) }
+        }
+    }
+}

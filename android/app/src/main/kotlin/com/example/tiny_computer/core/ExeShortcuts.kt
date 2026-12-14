@@ -37,7 +37,7 @@ object ExeShortcuts {
     fun isExeShortcut(id: String) = id.startsWith(ID_PREFIX)
 
     /** Perintah `wine` sudah ada di kontainer: berkas/symlink `/usr/bin/wine` atau folder `/usr/lib/wine` di rootfs. */
-    fun wineReady(): Boolean = inRootfs("/usr/bin/wine") || inRootfs("/usr/lib/wine")
+    fun wineReady(): Boolean = BionicWine.ready(TinyEnv.app) || inRootfs("/usr/bin/wine") || inRootfs("/usr/lib/wine")
 
     /** File/symlink ada di rootfs. Symlink absolut ke /etc/alternatives tidak ter-resolve dari sisi Android, jadi cek linknya juga. */
     private fun inRootfs(guestPath: String): Boolean {

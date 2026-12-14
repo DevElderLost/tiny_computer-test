@@ -170,6 +170,14 @@ object Cfg {
     var zinkDri3Id: String
         get() = TinyPrefs.getString("zinkDri3Id", "")
         set(v) = TinyPrefs.setString("zinkDri3Id", v)
+    /** Program Windows (.exe) dijalankan di Wine bionic (paket DroidDeck-Bionic) tanpa proot, bila paketnya terpasang. */
+    var bionicWine: Boolean
+        get() = TinyPrefs.getBool("bionicWine", true)
+        set(v) = TinyPrefs.setBool("bionicWine", v)
+    /** Jalur grafis Wine bionic: wayland (bawaan) | zink | vortek. Lihat [BionicWine]. */
+    var bionicGfx: String
+        get() = TinyPrefs.getString("bionicGfx", "wayland")
+        set(v) = TinyPrefs.setString("bionicGfx", v)
     /** Driver Android (adrenotools) khusus renderer Vortek; kosong = driver sistem (libvulkan.so), bawaan Winlator. Terpisah dari [androidDriver] compositor. */
     var vortekDriver: String
         get() = TinyPrefs.getString("vortekDriver", "")

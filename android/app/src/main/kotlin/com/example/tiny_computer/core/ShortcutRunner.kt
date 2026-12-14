@@ -154,7 +154,7 @@ unset tiny_sp tiny_synced tiny_filled tiny_ef tiny_isset line k v
     class DesktopDefaults(val name: String, val command: String, val env: String, val workDir: String)
 
     /** Satu token sh mulai [from]: (indeks akhir, nilai tanpa kutip). Kutip tunggal/ganda dan backslash dihormati. */
-    private fun shToken(s: String, from: Int): Pair<Int, String> {
+    internal fun shToken(s: String, from: Int): Pair<Int, String> {
         var i = from
         val sb = StringBuilder()
         var quote = '\u0000'

@@ -234,6 +234,7 @@ private fun GraphicsTab() {
     DisplayServerGroup(server, gpu == GPU_TURNIP) { server = it }
     GpuModeGroup(gpu) { gpu = it }
     DriverGroup(xpp = server == Cfg.DISPLAY_XPP, turnipOn = gpu == GPU_TURNIP)
+    BionicGroup()
     DesktopSessionGroup()
 }
 

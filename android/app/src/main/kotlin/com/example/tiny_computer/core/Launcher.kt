@@ -1578,7 +1578,12 @@ fi
         // (saklar baru dinyalakan saat sesi Shortcut sudah berjalan: aplikasi ini membuka berkas log baru sendiri)
         val appLog = if (guiStarted) containerLog else (appSessionLog ?: LaunchLog.begin("shortcut")?.also { appSessionLog = it })
         LaunchLog.write(appLog, "launch", LaunchLog.describe(appId))
-        val proc = spawnDetached(appProotScript(ctx, script, killOnExit = false, log = appLog), "TinyApp-$appId")
+        // Wine bionic: program .exe jalan langsung di Android (tanpa proot); X/Wayland tetap dari sesi kontainer di atas
+        val bionic = runCatching { BionicWine.hostScript(ctx, appId, xpp) }.onFailure { Log.w("Launcher", "bionic", it) }.getOrNull()
+        val proc = if (bionic != null) {
+            LaunchLog.write(appLog, "launch", "Wine bionic (${Cfg.bionicGfx}), tanpa proot; log: bionic/compat/default/tiny-bionic.log")
+            spawnDetached(bionic, "TinyApp-$appId")
+        } else spawnDetached(appProotScript(ctx, script, killOnExit = false, log = appLog), "TinyApp-$appId")
         synchronized(appProcs) {
             appProcs.removeAll { !it.isAlive }
             appProcs.add(proc)
@@ -1643,6 +1648,7 @@ fi
             if (pid > 0) killed += killTree(pid)
             g.destroyForcibly()
         }
+        runCatching { BionicWine.killAll() } // wineserver bionic melepas diri dari pohon proses peluncur
         // Sesi Shortcut di atas X++: server X hidup di proses aplikasi, bukan di proot, jadi dimatikan di sini (setelah
         // kliennya dikirimi sinyal) dan soketnya dihapus. Desktop X++ ([desktopIsXpp]) dimatikan oleh shutdownDesktop.
         if (appSessionXpp) {

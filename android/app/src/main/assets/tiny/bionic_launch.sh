@@ -1,0 +1,201 @@
+#!/system/bin/sh
+# Tiny Computer: program Windows di Wine bionic (paket DroidDeck-Bionic) LANGSUNG di Android, tanpa proot.
+# Disalin dari asset oleh BionicWine.kt dan dijalankan lewat /system/bin/sh. Argumen = argumen program Windows.
+# Diturunkan dari tools/bionic-runtime/tool/launch.sh (DroidDeck, GPL-3.0) tanpa Steam, gamescope, dan handoff proses.
+#
+# Masukan (variabel lingkungan dari BionicWine.kt):
+#   TINY_BIONIC_TOOL     folder paket DroidDeck-Bionic-* (berisi files/ dan bionic/)
+#   TINY_BIONIC_COMPAT   folder data prefix (pfx/, log)
+#   TINY_BIONIC_RUNTIME  folder tmp kontainer = /tmp guest: soket wayland-0 dan .X11-unix
+#   TINY_BIONIC_EXE      path program (path host Android atau path Windows)
+#   TINY_BIONIC_GFX      wayland | zink | vortek
+#   TINY_BIONIC_DRV      folder driver Turnip Android (adrenotools), berakhiran "/"
+#   TINY_BIONIC_DRVLIB   nama library driver (meta.json libraryName)
+#   TINY_BIONIC_AUDIO    port PulseAudio TCP (tiny: 4718)
+#   TINY_BIONIC_VORTEK_ICD (opsional) manifest ICD klien Vortek versi bionic
+#   TINY_BIONIC_VORTEK_SOCK (opsional) soket renderer Vortek di host
+TOOL=${TINY_BIONIC_TOOL:?TINY_BIONIC_TOOL kosong}
+COMPAT=${TINY_BIONIC_COMPAT:?TINY_BIONIC_COMPAT kosong}
+RTD=${TINY_BIONIC_RUNTIME:?TINY_BIONIC_RUNTIME kosong}
+EXE=${TINY_BIONIC_EXE:?TINY_BIONIC_EXE kosong}
+GFX=${TINY_BIONIC_GFX:-wayland}
+F=$TOOL/files
+PACK=$F/runtime
+LINKER=/system/bin/linker64
+VERSION=$(awk '{print $2}' "$TOOL/version" 2>/dev/null)
+
+mkdir -p "$COMPAT"
+LOG=$COMPAT/tiny-bionic.log
+[ -f "$LOG" ] && mv -f "$LOG" "$LOG.1"
+exec >> "$LOG" 2>&1
+echo "$(date +%H:%M:%S) $EXE ($VERSION, gfx=$GFX, uid $(id -u))"
+
+# ---------------------------------------------------------------- lingkungan
+# Hanya yang dibutuhkan Wine bionic; lingkungan Android aplikasi (ANDROID_ROOT, dst.) diwarisi apa adanya.
+export PATH=/system/bin:/system/xbin
+export HOME=$COMPAT WINEPREFIX=$COMPAT/pfx TMPDIR=$RTD XDG_RUNTIME_DIR=$RTD LANG=en_US.UTF-8
+export USER=steamuser LOGNAME=steamuser
+export WINEDEBUG=${WINEDEBUG:-err+all,fixme-all}
+export WINE_NEW_NDIS=${WINE_NEW_NDIS:-1}
+export XENVIRONMENT=$TOOL/bionic/Xdefaults
+export GST_PLUGIN_SYSTEM_PATH=$PACK/lib/gstreamer-1.0 GST_REGISTRY=$COMPAT/gst-registry.bin GST_REGISTRY_FORK=no
+export XLOCALEDIR=$PACK/share/X11/locale XKB_CONFIG_ROOT=$PACK/share/X11/xkb
+export SSL_CERT_FILE=$PACK/etc/tls/cert.pem SSL_CERT_DIR=$PACK/etc/tls/certs OPENSSL_CONF=$PACK/etc/tls/openssl.cnf
+export WINE_ADDITIONAL_CERTS_DIR=$PACK/etc/tls/cert.pem
+export ANDROID_SYSVSHM_SERVER=$COMPAT/.no-sysvshm-server
+[ -n "${TINY_BIONIC_AUDIO:-}" ] && export PULSE_SERVER=tcp:127.0.0.1:$TINY_BIONIC_AUDIO
+
+# Sinkronisasi: ntsync ruang-pengguna (Android tanpa /dev/ntsync) dengan esync sebagai cadangan
+export WINENTSYNC=${WINENTSYNC:-1} WINEESYNC=${WINEESYNC:-1}
+export NTSYNC_SHM=$COMPAT/ntsync-shm
+export HODLL=libwow64fex.dll
+# FEX: bawaan DroidDeck-Proton; FEX_* dari lingkungan shortcut menang
+export FEX_TSOENABLED=${FEX_TSOENABLED:-1} FEX_VECTORTSOENABLED=${FEX_VECTORTSOENABLED:-0} \
+  FEX_MEMCPYSETTSOENABLED=${FEX_MEMCPYSETTSOENABLED:-0} FEX_HALFBARRIERTSOENABLED=${FEX_HALFBARRIERTSOENABLED:-1} \
+  FEX_X87REDUCEDPRECISION=${FEX_X87REDUCEDPRECISION:-1} FEX_MULTIBLOCK=${FEX_MULTIBLOCK:-1} \
+  FEX_MAXINST=${FEX_MAXINST:-500} FEX_DISKCACHE=${FEX_DISKCACHE:-1}
+
+# ---------------------------------------------------------------- grafis
+# Vulkan: driver Turnip Android (adrenotools) lewat adapter Wayland bionic-vulkan-wrapper milik paket.
+# Tanpa gamescope: tidak ada ENABLE_GAMESCOPE_WSI / VK_ADD_IMPLICIT_LAYER_PATH.
+DRV=${TINY_BIONIC_DRV:-}
+if [ -n "$DRV" ] && [ -f "$DRV${TINY_BIONIC_DRVLIB:-libvulkan_freedreno.so}" ]; then
+  export ADRENOTOOLS_DRIVER_PATH=$DRV ADRENOTOOLS_HOOKS_PATH=$PACK/lib
+  export ADRENOTOOLS_DRIVER_NAME=${TINY_BIONIC_DRVLIB:-libvulkan_freedreno.so}
+  echo "driver Turnip: $DRV$ADRENOTOOLS_DRIVER_NAME"
+else
+  echo "PERINGATAN: driver Turnip Android tidak ada ($DRV); adapter memakai libvulkan sistem"
+fi
+export VK_ICD_FILENAMES=$PACK/adapter/icd.json
+
+if [ "$GFX" = vortek ]; then
+  if [ -f "${TINY_BIONIC_VORTEK_ICD:-/nonexistent}" ]; then
+    export VK_ICD_FILENAMES=$TINY_BIONIC_VORTEK_ICD
+    [ -n "${TINY_BIONIC_VORTEK_SOCK:-}" ] && export VORTEK_SERVER_PATH=$TINY_BIONIC_VORTEK_SOCK
+    echo "Vortek: ICD $TINY_BIONIC_VORTEK_ICD, soket ${TINY_BIONIC_VORTEK_SOCK:-?}"
+  else
+    echo "PERINGATAN: klien Vortek bionic tidak terpasang (bionic/vortek/libvulkan_vortek.so); kembali ke jalur Wayland"
+    GFX=wayland
+  fi
+fi
+
+# OpenGL / WineD3D: Mesa Zink di atas Vulkan. Mesa EGL milik layer (lib/) Wayland-only dan dipakai jalur Wayland;
+# winex11 butuh EGL x11 dari egl/ yang harus berada paling depan.
+export GALLIUM_DRIVER=zink MESA_LOADER_DRIVER_OVERRIDE=zink LIBGL_KOPPER_DRI2=1
+export ZINK_DESCRIPTORS=${ZINK_DESCRIPTORS:-lazy} ZINK_DEBUG=${ZINK_DEBUG:-compact} vblank_mode=${vblank_mode:-0}
+export GALLIUM_THREAD=${GALLIUM_THREAD:-0} mesa_glthread=${mesa_glthread:-false}
+OVR="d3d8,d3d9,d3d10core,d3d11,dxgi,d3d12,d3d12core=n,b"
+case "$GFX" in
+  wayland)
+    # Wine memakai winewayland.drv langsung ke compositor aplikasi: winex11 dimatikan, tanpa DISPLAY.
+    unset DISPLAY
+    export WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-wayland-0}
+    OVR="$OVR;winex11.drv=d"
+    LIBS=$F/lib:$PACK/lib:/system/lib64
+    echo "tampilan: Wayland langsung ($RTD/$WAYLAND_DISPLAY)"
+    ;;
+  zink)
+    # X11 lewat Xwayland kontainer; D3D8-11 lewat WineD3D (OpenGL) di Zink, bukan DXVK. Hanya D3D12 tetap lewat VKD3D.
+    unset WAYLAND_DISPLAY
+    export DISPLAY=${TINY_BIONIC_DISPLAY:-:4}
+    export WINE_USE_EGL=1 WINE_X11FORCEGLX=1
+    OVR="d3d8,d3d9,d3d10core,d3d11,dxgi=b;d3d12,d3d12core=n,b;winewayland.drv=d"
+    LIBS=$PACK/egl:$F/lib:$PACK/lib:/system/lib64
+    echo "tampilan: X11 $DISPLAY + WineD3D/Zink"
+    ;;
+  vortek)
+    unset WAYLAND_DISPLAY
+    export DISPLAY=${TINY_BIONIC_DISPLAY:-:4}
+    OVR="$OVR;winewayland.drv=d"
+    LIBS=$PACK/egl:$F/lib:$PACK/lib:/system/lib64
+    echo "tampilan: X11 $DISPLAY + Vortek"
+    ;;
+  *) echo "TINY_BIONIC_GFX tidak dikenal: $GFX"; exit 2 ;;
+esac
+export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}$OVR"
+
+PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$PACK/preload/libfakeinput.so
+wine_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$LINKER" "$F/lib/wine/aarch64-unix/wine" "$@"; }
+wineserver_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$LINKER" "$F/bin/wineserver" "$@"; }
+
+# ---------------------------------------------------------------- prefix
+is_builtin() { head -c 128 "$1" 2>/dev/null | grep -q "Wine builtin DLL"; }
+# Nama yang dihapus wine.inf dari system32/syswow64 (bagian FakeDlls): di Windows asli hanya ada di winsxs/.NET.
+inf_drops() {
+  awk -v s="[$1]" '/^\[/ { h = $0; sub(/[ \t\r]+$/, "", h); on = (h == s); next }
+    on && /^11,,[^,]+,-[ \t\r]*$/ { split($0, a, ","); print a[3] }' "$F/share/wine/wine.inf" 2>/dev/null
+}
+dropped() { # nama pola
+  set -f
+  for p in $2; do case "$1" in $p) set +f; return 0 ;; esac; done
+  set +f; return 1
+}
+link_dir() { # src dst [nama]: tautkan tiap berkas src ke dst; DLL native milik pengguna dibiarkan
+  [ -d "$1" ] || return 0
+  for f in "$1"/*; do
+    [ -f "$f" ] || continue
+    t=$2/${f##*/}
+    if [ -n "${3:-}" ] && dropped "${f##*/}" "$3"; then
+      [ -L "$t" ] && rm -f "$t"
+      continue
+    fi
+    if [ -L "$t" ]; then
+      [ "$(readlink "$t")" = "$f" ] && continue
+      rm -f "$t"
+    elif [ -e "$t" ]; then
+      is_builtin "$t" || continue
+      rm -f "$t"
+    fi
+    ln -s "$f" "$t"
+  done
+}
+winpath() { echo "Z:$1" | sed 's#/#\\#g'; }
+# Drive Z: = seluruh Android (/): path /storage/... dan folder kontainer terlihat dari Wine
+drive_z() {
+  z=$1/dosdevices/z:
+  [ -d "$1/dosdevices" ] || return 0
+  [ -L "$z" ] || { [ -e "$z" ] && return 0; }
+  [ "$(readlink "$z" 2>/dev/null)" = / ] && return 0
+  rm -f "$z" && ln -s / "$z" && echo "drive z: -> /"
+}
+
+prepare_prefix() {
+  P=$COMPAT/pfx
+  drive_z "$P"
+  if [ -f "$P/.tiny-bionic" ] && [ "$(cat "$P/.tiny-bionic")" = "$VERSION" ]; then return 0; fi
+  if [ ! -f "$P/system.reg" ]; then
+    echo "prefix baru dari template layer"
+    mkdir -p "$P" && cp -a "$F/default_pfx/." "$P/"
+  fi
+  W=$P/drive_c/windows
+  mkdir -p "$W/system32" "$W/syswow64" "$P/dosdevices"
+  echo "menautkan builtin"
+  link_dir "$F/lib/wine/aarch64-windows" "$W/system32" "$(inf_drops FakeDlls)"
+  link_dir "$F/lib/wine/i386-windows" "$W/syswow64" "$(inf_drops FakeDllsWow64)"
+  for c in dxvk vkd3d-proton; do
+    link_dir "$F/lib/wine/$c/aarch64-windows" "$W/system32"
+    link_dir "$F/lib/wine/$c/i386-windows" "$W/syswow64"
+  done
+  # Profil layer ini selalu C:\users\xuser, Proton memakai steamuser: saling tautan supaya save sama
+  U=$P/drive_c/users
+  if [ -d "$U/steamuser" ] && [ ! -e "$U/xuser" ]; then ln -s steamuser "$U/xuser"
+  elif [ -d "$U/xuser" ] && [ ! -L "$U/xuser" ] && [ ! -e "$U/steamuser" ]; then ln -s xuser "$U/steamuser"; fi
+  [ -e "$P/dosdevices/c:" ] || ln -s ../drive_c "$P/dosdevices/c:"
+  [ -e "$P/dosdevices/z:" ] || ln -s / "$P/dosdevices/z:"
+  wine_ regedit /S "$(winpath "$TOOL/bionic/desktop.reg")"
+  wineserver_ -w
+  echo "$VERSION" > "$P/.tiny-bionic"
+  echo "prefix siap"
+}
+prepare_prefix
+
+# ---------------------------------------------------------------- jalankan
+case "$EXE" in [A-Za-z]:[\\/]*) ;; *) cd "${TINY_BIONIC_WORKDIR:-$(dirname "$EXE")}" 2>/dev/null || cd "$(dirname "$EXE")" || exit 1 ;; esac
+trap 'echo "dihentikan"; wineserver_ -k 2>/dev/null; exit 0' TERM INT HUP
+wine_ "$EXE" "$@"
+rc=$?
+# program peluncur yang keluar sementara game lanjut berjalan: tunggu wineserver (prefix ini) selesai
+wineserver_ -w
+wineserver_ -k 2>/dev/null
+echo "selesai (rc=$rc)"
+exit $rc
