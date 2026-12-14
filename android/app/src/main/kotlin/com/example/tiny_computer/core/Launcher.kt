@@ -1588,7 +1588,7 @@ fi
         // Wine bionic: program .exe jalan langsung di Android (tanpa proot); X/Wayland tetap dari sesi kontainer di atas
         val bionic = runCatching { BionicWine.hostScript(ctx, appId, xpp) }.onFailure { Log.w("Launcher", "bionic", it) }.getOrNull()
         val proc = if (bionic != null) {
-            LaunchLog.write(appLog, "launch", "Wine bionic (${Cfg.bionicGfx}), tanpa proot; log: bionic/compat/default/tiny-bionic.log")
+            LaunchLog.write(appLog, "launch", "Wine bionic (${Cfg.bionicGfx}), tanpa proot; log: Download/Wayland-logs/bionic-<waktu>.log")
             spawnDetached(bionic, "TinyApp-$appId")
         } else spawnDetached(appProotScript(ctx, script, killOnExit = false, log = appLog), "TinyApp-$appId")
         synchronized(appProcs) {

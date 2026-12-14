@@ -9,6 +9,8 @@
 #   TINY_BIONIC_RUNTIME  folder tmp kontainer = /tmp guest: soket wayland-0 dan .X11-unix
 #   TINY_BIONIC_EXE      path program (path host Android atau path Windows)
 #   TINY_BIONIC_GFX      wayland | zink | vortek
+#   TINY_BIONIC_LOG      (opsional) berkas log; bawaan $COMPAT/tiny-bionic.log
+#   TINY_BIONIC_DESKTOP  (opsional) NAMA,LxT: jalankan lewat `explorer /desktop=...`
 #   TINY_BIONIC_DRV      folder driver Turnip Android (adrenotools), berakhiran "/"
 #   TINY_BIONIC_DRVLIB   nama library driver (meta.json libraryName)
 #   TINY_BIONIC_AUDIO    port PulseAudio TCP (tiny: 4718)
@@ -25,8 +27,9 @@ LINKER=/system/bin/linker64
 VERSION=$(awk '{print $2}' "$TOOL/version" 2>/dev/null)
 
 mkdir -p "$COMPAT"
-LOG=$COMPAT/tiny-bionic.log
-[ -f "$LOG" ] && mv -f "$LOG" "$LOG.1"
+LOG=${TINY_BIONIC_LOG:-$COMPAT/tiny-bionic.log}
+if ! : >> "$LOG" 2>/dev/null; then LOG=$COMPAT/tiny-bionic.log; fi
+[ -f "$LOG" ] && [ -z "${TINY_BIONIC_LOG:-}" ] && mv -f "$LOG" "$LOG.1"
 exec >> "$LOG" 2>&1
 echo "$(date +%H:%M:%S) $EXE ($VERSION, gfx=$GFX, uid $(id -u))"
 
@@ -35,7 +38,7 @@ echo "$(date +%H:%M:%S) $EXE ($VERSION, gfx=$GFX, uid $(id -u))"
 export PATH=/system/bin:/system/xbin
 export HOME=$COMPAT WINEPREFIX=$COMPAT/pfx TMPDIR=$RTD XDG_RUNTIME_DIR=$RTD LANG=en_US.UTF-8
 export USER=steamuser LOGNAME=steamuser
-export WINEDEBUG=${WINEDEBUG:-err+all,fixme-all}
+export WINEDEBUG=${WINEDEBUG:-err+all,fixme-all,warn+waylanddrv}
 export WINE_NEW_NDIS=${WINE_NEW_NDIS:-1}
 export XENVIRONMENT=$TOOL/bionic/Xdefaults
 export GST_PLUGIN_SYSTEM_PATH=$PACK/lib/gstreamer-1.0 GST_REGISTRY=$COMPAT/gst-registry.bin GST_REGISTRY_FORK=no
@@ -93,6 +96,7 @@ case "$GFX" in
     OVR="$OVR;winex11.drv=d"
     LIBS=$F/lib:$PACK/lib:/system/lib64
     echo "tampilan: Wayland langsung ($RTD/$WAYLAND_DISPLAY)"
+    if [ -S "$RTD/$WAYLAND_DISPLAY" ]; then echo "soket Wayland: ada"; else echo "PERINGATAN: soket Wayland $RTD/$WAYLAND_DISPLAY TIDAK ADA (compositor belum jalan?)"; fi
     ;;
   zink)
     # X11 lewat Xwayland kontainer; D3D8-11 lewat WineD3D (OpenGL) di Zink, bukan DXVK. Hanya D3D12 tetap lewat VKD3D.
@@ -187,12 +191,21 @@ prepare_prefix() {
   echo "$VERSION" > "$P/.tiny-bionic"
   echo "prefix siap"
 }
+echo "$(date +%H:%M:%S) menyiapkan prefix"
 prepare_prefix
+echo "$(date +%H:%M:%S) prefix siap dipakai"
 
 # ---------------------------------------------------------------- jalankan
 case "$EXE" in [A-Za-z]:[\\/]*) ;; *) cd "${TINY_BIONIC_WORKDIR:-$(dirname "$EXE")}" 2>/dev/null || cd "$(dirname "$EXE")" || exit 1 ;; esac
 trap 'echo "dihentikan"; wineserver_ -k 2>/dev/null; exit 0' TERM INT HUP
-wine_ "$EXE" "$@"
+if [ -n "${TINY_BIONIC_DESKTOP:-}" ]; then
+  case "$EXE" in /*) WEXE=$(winpath "$EXE") ;; *) WEXE=$EXE ;; esac
+  echo "$(date +%H:%M:%S) menjalankan: explorer /desktop=$TINY_BIONIC_DESKTOP $WEXE $*"
+  wine_ explorer "/desktop=$TINY_BIONIC_DESKTOP" "$WEXE" "$@"
+else
+  echo "$(date +%H:%M:%S) menjalankan: $EXE $*"
+  wine_ "$EXE" "$@"
+fi
 rc=$?
 # program peluncur yang keluar sementara game lanjut berjalan: tunggu wineserver (prefix ini) selesai
 wineserver_ -w

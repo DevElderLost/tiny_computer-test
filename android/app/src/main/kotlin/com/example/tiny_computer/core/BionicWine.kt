@@ -11,6 +11,9 @@ import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URL
 import java.security.MessageDigest
+import java.text.SimpleDateFormat
+import java.util.Date
+import java.util.Locale
 
 /**
  * Wine/Proton bionic (paket DroidDeck-Bionic, tools/bionic-runtime di DroidDeck) untuk program Windows (.exe).
@@ -238,6 +241,17 @@ object BionicWine {
         return out
     }
 
+    /** Log peluncur di folder yang sama dengan log lain (Download/Wayland-logs); null bila log mati atau folder tidak bisa ditulis. */
+    private fun logPath(): String? = runCatching {
+        if (!LaunchLog.enabled) return@runCatching null
+        val dir = File(LaunchLog.DIR)
+        if (!dir.isDirectory) dir.mkdirs()
+        if (!dir.isDirectory) return@runCatching null
+        dir.listFiles { f -> f.name.startsWith("bionic-") && f.name.endsWith(".log") }
+            ?.sortedByDescending { it.name }?.drop(9)?.forEach { it.delete() }
+        File(dir, "bionic-" + SimpleDateFormat("yyyy-MM-dd_HH-mm-ss", Locale.US).format(Date()) + ".log").path
+    }.getOrNull()
+
     private val WINE_BINS = setOf("wine", "wine64")
     private val ENV_KEY = Regex("^[A-Za-z_][A-Za-z0-9_]*$")
 
@@ -288,7 +302,13 @@ object BionicWine {
         if (s.args.isNotBlank()) cmd += " " + s.args.trim()
         val w = words(cmd)
         if (w.size < 2 || w[0].substringAfterLast('/') !in WINE_BINS) return null
-        val prog = w.drop(1)
+        // `wine [explorer] [/desktop=NAMA,LxT] program.exe args`: opsi desktop virtual bukan program. Sebelumnya "/desktop=..."
+        // dibaca sebagai path program sehingga .exe aslinya hanya jadi argumen dan Wine tidak pernah menjalankannya.
+        var prog = w.drop(1)
+        if (prog.isNotEmpty() && prog[0].lowercase() in setOf("explorer", "explorer.exe")) prog = prog.drop(1)
+        var desktop = ""
+        if (prog.isNotEmpty() && prog[0].startsWith("/desktop=")) { desktop = prog[0].removePrefix("/desktop="); prog = prog.drop(1) }
+        if (prog.isEmpty()) return null
         val exe = if (prog[0].startsWith("/")) hostPath(prog[0]) else prog[0]
         val dir = s.workDir.trim().ifEmpty { app.path }
         val work = if (dir.startsWith("/")) hostPath(dir) else ""
@@ -304,6 +324,8 @@ object BionicWine {
         env += "TINY_BIONIC_COMPAT" to File(root(ctx), "compat/default").absolutePath
         env += "TINY_BIONIC_RUNTIME" to TinyEnv.runtimeDir().absolutePath
         env += "TINY_BIONIC_EXE" to exe
+        if (desktop.isNotEmpty()) env += "TINY_BIONIC_DESKTOP" to desktop
+        logPath()?.let { env += "TINY_BIONIC_LOG" to it }
         env += "TINY_BIONIC_GFX" to gfx
         env += "TINY_BIONIC_AUDIO" to Cfg.defaultAudioPort.toString()
         env += "TINY_BIONIC_DISPLAY" to ":4"
