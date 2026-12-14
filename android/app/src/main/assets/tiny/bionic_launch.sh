@@ -161,6 +161,33 @@ link_dir() { # src dst [pola]: tautkan tiap berkas src ke dst
   [ -n "$_rm" ] && rm -f $_rm
   return 0
 }
+# Program prefix ini yang masih berjalan, selain layanan Wine. explorer.exe dan tabtip.exe tidak berhenti sendiri setelah
+# program terakhir keluar, jadi `wineserver -w` bisa menunggu selamanya (log: prefix tidak pernah selesai, 4 menit).
+programs_left() {
+  for p in /proc/[0-9]*; do
+    q=${p#/proc/}
+    [ -O "$p" ] || continue
+    [ "$q" = "$$" ] && continue
+    c=; read -r c < "$p/comm" 2>/dev/null
+    case "$c" in
+      ""|wineserver|services.exe|winedevice.exe|plugplay.exe|explorer.exe|svchost.exe|rpcss.exe|conhost.exe|start.exe|\
+      winemenubuilder|wineboot.exe|tabtip.exe) continue ;;
+    esac
+    tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qx "WINEPREFIX=$WINEPREFIX" && return 0
+  done
+  return 1
+}
+stop_wine() { # wineserver -k, lalu sisa proses prefix ini
+  wineserver_ -k 2>/dev/null
+  sleep 1
+  for p in /proc/[0-9]*; do
+    q=${p#/proc/}
+    [ "$q" = "$$" ] && continue
+    tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qx "WINEPREFIX=$WINEPREFIX" || continue
+    echo "$(date +%H:%M:%S) sisa proses: $q $(cat "$p/comm" 2>/dev/null)"
+    kill -9 "$q" 2>/dev/null
+  done
+}
 winpath() { echo "Z:$1" | sed 's#/#\\#g'; }
 # Drive Z: = seluruh Android (/): path /storage/... dan folder kontainer terlihat dari Wine
 drive_z() {
@@ -183,7 +210,9 @@ prepare_prefix() {
   mkdir -p "$W/system32" "$W/syswow64" "$P/dosdevices"
   echo "menautkan builtin"
   link_dir "$F/lib/wine/aarch64-windows" "$W/system32" "$(inf_drops FakeDlls)"
+  echo "$(date +%H:%M:%S) system32 ditautkan"
   link_dir "$F/lib/wine/i386-windows" "$W/syswow64" "$(inf_drops FakeDllsWow64)"
+  echo "$(date +%H:%M:%S) syswow64 ditautkan"
   for c in dxvk vkd3d-proton; do
     link_dir "$F/lib/wine/$c/aarch64-windows" "$W/system32"
     link_dir "$F/lib/wine/$c/i386-windows" "$W/syswow64"
@@ -196,7 +225,10 @@ prepare_prefix() {
   [ -e "$P/dosdevices/z:" ] || ln -s / "$P/dosdevices/z:"
   echo "$(date +%H:%M:%S) builtin ditautkan; mengimpor desktop.reg"
   wine_ regedit /S "$(winpath "$TOOL/bionic/desktop.reg")"
-  wineserver_ -w
+  echo "$(date +%H:%M:%S) regedit selesai; menutup wineserver prefix"
+  n=0
+  while [ $n -lt 120 ] && programs_left; do sleep 1; n=$((n + 1)); done
+  stop_wine
   echo "$(date +%H:%M:%S) desktop.reg selesai"
   echo "$VERSION" > "$P/.tiny-bionic"
   echo "prefix siap"
@@ -207,18 +239,21 @@ echo "$(date +%H:%M:%S) prefix siap dipakai"
 
 # ---------------------------------------------------------------- jalankan
 case "$EXE" in [A-Za-z]:[\\/]*) ;; *) cd "${TINY_BIONIC_WORKDIR:-$(dirname "$EXE")}" 2>/dev/null || cd "$(dirname "$EXE")" || exit 1 ;; esac
-trap 'echo "dihentikan"; wineserver_ -k 2>/dev/null; exit 0' TERM INT HUP
 if [ -n "${TINY_BIONIC_DESKTOP:-}" ]; then
   case "$EXE" in /*) WEXE=$(winpath "$EXE") ;; *) WEXE=$EXE ;; esac
-  echo "$(date +%H:%M:%S) menjalankan: explorer /desktop=$TINY_BIONIC_DESKTOP $WEXE $*"
-  wine_ explorer "/desktop=$TINY_BIONIC_DESKTOP" "$WEXE" "$@"
+  printf '%s menjalankan: explorer /desktop=%s %s %s\n' "$(date +%H:%M:%S)" "$TINY_BIONIC_DESKTOP" "$WEXE" "$*"
+  wine_ explorer "/desktop=$TINY_BIONIC_DESKTOP" "$WEXE" "$@" &
 else
   echo "$(date +%H:%M:%S) menjalankan: $EXE $*"
-  wine_ "$EXE" "$@"
+  wine_ "$EXE" "$@" &
 fi
+WP=$!
+trap 'echo "$(date +%H:%M:%S) dihentikan"; stop_wine; exit 0' TERM INT HUP
+wait $WP
 rc=$?
-# program peluncur yang keluar sementara game lanjut berjalan: tunggu wineserver (prefix ini) selesai
-wineserver_ -w
-wineserver_ -k 2>/dev/null
-echo "selesai (rc=$rc)"
+echo "$(date +%H:%M:%S) program utama selesai (rc=$rc); menunggu sisa program prefix"
+# peluncur yang keluar sementara game lanjut berjalan: tunggu sampai tidak ada program prefix selain layanan Wine
+while programs_left; do sleep 2; done
+stop_wine
+echo "$(date +%H:%M:%S) selesai (rc=$rc)"
 exit $rc
