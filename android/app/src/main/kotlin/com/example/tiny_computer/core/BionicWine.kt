@@ -131,27 +131,37 @@ object BionicWine {
         } finally { c.disconnect() }
     }
 
-    /** tar langsung dulu (cepat); bila gagal (mis. hardlink ditolak Android) ulang lewat proot --link2symlink seperti rootfs. */
+    /**
+     * tar milik Android ($DATA/bin/tar, bukan tar di kontainer). Percobaan 1: tar langsung (cepat). Percobaan 2: lewat
+     * proot --link2symlink bila hardlink ditolak Android. Lingkungan proot sama dengan [Rootfs.runTar]. Galat kedua
+     * percobaan digabung supaya penyebab sebenarnya terlihat.
+     */
     private fun extract(archive: File, dest: File, xz: Boolean) {
         val data = TinyEnv.dataPath
-        val tar = "$data/bin/tar x${if (xz) "J" else "z"} --delay-directory-restore --preserve-permissions " +
-            "-C ${dest.absolutePath} -f ${archive.absolutePath}"
-        var last = ""
-        for (cmd in listOf(tar, "$data/bin/proot --link2symlink sh -c \"$tar\"")) {
+        if (!Rootfs.bootstrapReady()) throw IOException("proot/tar/busybox belum ada di $data/bin; jalankan kontainer sekali dulu")
+        val tar = "$data/bin/tar x${if (xz) "J" else "z"} --delay-directory-restore --preserve-permissions -C ${dest.absolutePath}"
+        val attempts = listOf(
+            "langsung" to "$tar -f ${archive.absolutePath}",
+            "proot" to "$data/bin/proot --link2symlink sh -c \"$tar\" < ${archive.absolutePath}",
+        )
+        val errors = ArrayList<String>()
+        for ((name, cmd) in attempts) {
             dest.deleteRecursively(); dest.mkdirs()
             val pb = ProcessBuilder("/system/bin/sh", "-c", cmd).directory(File(data)).redirectErrorStream(true)
             pb.environment().apply {
-                put("PATH", "$data/bin:${get("PATH") ?: "/system/bin"}")
+                put("PATH", "$data/bin:" + (get("PATH") ?: "/system/bin"))
                 put("LD_LIBRARY_PATH", "$data/lib")
-                put("PROOT_TMP_DIR", "$data/tmp")
-                put("PROOT_LOADER", "$data/bin/loader")
+                put("PROOT_TMP_DIR", "$data/proot_tmp")
+                put("PROOT_LOADER", "$data/applib/libproot-loader.so")
+                put("PROOT_LOADER_32", "$data/applib/libproot-loader32.so")
             }
             val p = pb.start()
             val out = p.inputStream.bufferedReader().readText()
-            if (p.waitFor() == 0) return
-            last = out.takeLast(300)
+            val code = p.waitFor()
+            if (code == 0) return
+            errors += "$name (exit $code): ${out.trim().lines().takeLast(3).joinToString(" | ").take(240)}"
         }
-        throw IOException("tar gagal: $last")
+        throw IOException("tar gagal. " + errors.joinToString(" ;; "))
     }
 
     /** Mengunduh, memverifikasi sha512, dan memasang paket terbaru. Blokir: panggil dari thread latar. Mengembalikan nama paket. */
