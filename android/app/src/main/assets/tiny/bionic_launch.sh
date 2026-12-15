@@ -428,6 +428,30 @@ restore_fex() {
   done
   return 0
 }
+# Lokasi DLL FEX yang dimuat Wine dari nama tetap C:\windows\system32\libarm64ecfex.dll (mode ARM64EC) / libwow64fex.dll (WoW64):
+# dicari di paket Wine yang dipakai (semua tata letak), lalu cadangan paket DroidDeck. Ada = path-nya dicetak.
+fex_find() { # nama
+  for _d in "$WLIB/wine/aarch64-windows" "$WD/lib/wine/aarch64-windows" "$WD/arm64-v8a/lib/wine/aarch64-windows" \
+            "$WD/aarch64/lib/wine/aarch64-windows" "$TOOL/fex-orig/lib/wine/aarch64-windows" "$F/lib/wine/aarch64-windows"; do
+    [ -f "$_d/$1" ] && { printf '%s\n' "$_d/$1"; return 0; }
+  done
+  return 1
+}
+# Prefix yang dipakai ulang tidak otomatis punya tautan FEX di system32 (dibuat saat FEX belum ada di paket Wine, atau tautannya
+# putus setelah ganti Proton). Tanpa tautan itu proses ARM64EC gagal: "could not load libarm64ecfex.dll, status c0000135"
+# dan game tidak pernah tersambung ke compositor. Dipanggil di SETIAP peluncuran saat FEX aktif.
+ensure_fex() {
+  for n in libarm64ecfex.dll libwow64fex.dll; do
+    t=$W/system32/$n
+    [ -e "$t" ] && continue # -e salah untuk tautan putus: tautan putus dipasang ulang
+    if src=$(fex_find "$n"); then
+      ln -sf "$src" "$t" && echo "FEX: $n dipasang di system32 -> $src"
+    else
+      echo "PERINGATAN: $n tidak ada di paket Wine maupun cadangan DroidDeck; pilih/impor FEXCore di setelan container"
+    fi
+  done
+  echo "fex build: $(grep -a -o -m1 'FEX-[0-9][0-9.]*[0-9A-Za-z.+-]*' "$W/system32/libarm64ecfex.dll" 2>/dev/null | head -1) (system32: $([ -e "$W/system32/libarm64ecfex.dll" ] && echo ada || echo TIDAK ADA))"
+}
 apply_emulator() {
   P=$COMPAT/pfx
   W=$P/drive_c/windows
@@ -439,7 +463,7 @@ apply_emulator() {
     EA=libarm64ecfex.dll EX=libwow64fex.dll
   fi
   if [ "$(cat "$COMPAT/.tiny-emu" 2>/dev/null)" = "$want" ]; then
-    if [ "$EMUL" != cross86 ]; then return 0; fi
+    if [ "$EMUL" != cross86 ]; then ensure_fex; return 0; fi
     # Cross86: penanda cocok saja belum cukup; registry dan alias harus ada (penanda bisa tertulis walau regedit gagal)
     if reg_has "$EA" "$EX" && [ -e "$W/system32/libarm64ecfex.dll" ] && [ -e "$W/system32/libwow64fex.dll" ]; then return 0; fi
     echo "emulator x86: penanda Cross86 cocok tetapi registry/alias belum lengkap; dipasang ulang"
@@ -455,6 +479,7 @@ apply_emulator() {
     echo "emulator x86: kembali ke FEX (tautan Cross86 dilepas)"
     for f in "$W"/system32/cross86-* "$W"/syswow64/cross86-*; do [ -L "$f" ] && rm -f "$f"; done
     restore_fex
+    ensure_fex
   fi
   printf 'Windows Registry Editor Version 5.00\r\n\r\n[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Wow64\\amd64]\r\n@="%s"\r\n\r\n[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Wow64\\x86]\r\n@="%s"\r\n' \
     "$EA" "$EX" > "$COMPAT/emulator.reg"
