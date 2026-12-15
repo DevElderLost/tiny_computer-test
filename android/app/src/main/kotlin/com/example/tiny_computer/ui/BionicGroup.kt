@@ -37,6 +37,31 @@ fun BionicGroup() {
     val wines = remember(rev) { BionicImport.wineList(ctx) }
     val fexes = remember(rev) { BionicImport.fexList(ctx) }
 
+    var dxvkSel by remember { mutableStateOf(Cfg.bionicDxvkImport) }
+    var vkd3dSel by remember { mutableStateOf(Cfg.bionicVkd3dImport) }
+    val dxvks = remember(rev) { BionicImport.layerList(ctx, BionicImport.DXVK) }
+    val vkd3ds = remember(rev) { BionicImport.layerList(ctx, BionicImport.VKD3D) }
+
+    fun selectLayer(kind: String, name: String) {
+        if (kind == BionicImport.DXVK) { dxvkSel = name; Cfg.bionicDxvkImport = name }
+        else { vkd3dSel = name; Cfg.bionicVkd3dImport = name }
+    }
+
+    fun importLayer(kind: String, uri: android.net.Uri) {
+        if (busy != null) return
+        error = null
+        busy = "mengimpor .wcp…"
+        scope.launch {
+            val r = withContext(Dispatchers.IO) {
+                runCatching { BionicWine.killAll(ctx); BionicImport.importLayer(ctx, uri, kind) }
+            }
+            r.onSuccess { selectLayer(kind, it); rev++ }.onFailure { error = it.message ?: it.javaClass.simpleName }
+            busy = null
+        }
+    }
+    val dxvkPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) importLayer(BionicImport.DXVK, u) }
+    val vkd3dPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) importLayer(BionicImport.VKD3D, u) }
+
     fun import(fex: Boolean, uri: android.net.Uri) {
         if (busy != null) return
         error = null
@@ -127,6 +152,34 @@ fun BionicGroup() {
                     if (busy != null) return@DeckActionRow
                     BionicImport.delete(ctx, true, fexSel)
                     fexSel = ""; Cfg.bionicFexImport = ""; rev++
+                }
+            }
+            DeckChoiceRow(
+                "DXVK (DX8–11)", null,
+                listOf("" to "Bawaan") + dxvks.map { it to it }, dxvkSel,
+            ) { selectLayer(BionicImport.DXVK, it) }
+            DeckActionRow("Import DXVK (.wcp)", "Mis. DXVK 1.10.3 bila versi 2.x gagal membuat device.", "Import") {
+                dxvkPicker.launch(arrayOf("*/*"))
+            }
+            DeckChoiceRow(
+                "VKD3D (DX12)", null,
+                listOf("" to "Bawaan") + vkd3ds.map { it to it }, vkd3dSel,
+            ) { selectLayer(BionicImport.VKD3D, it) }
+            DeckActionRow("Import VKD3D (.wcp)", "VKD3D-Proton.", "Import") {
+                vkd3dPicker.launch(arrayOf("*/*"))
+            }
+            if (dxvkSel.isNotEmpty()) {
+                DeckActionRow("Hapus DXVK terpilih", "Kembali ke bawaan pada peluncuran berikutnya.", "Hapus") {
+                    if (busy != null) return@DeckActionRow
+                    BionicImport.deleteLayer(ctx, BionicImport.DXVK, dxvkSel)
+                    selectLayer(BionicImport.DXVK, ""); rev++
+                }
+            }
+            if (vkd3dSel.isNotEmpty()) {
+                DeckActionRow("Hapus VKD3D terpilih", "Kembali ke bawaan pada peluncuran berikutnya.", "Hapus") {
+                    if (busy != null) return@DeckActionRow
+                    BionicImport.deleteLayer(ctx, BionicImport.VKD3D, vkd3dSel)
+                    selectLayer(BionicImport.VKD3D, ""); rev++
                 }
             }
             note?.let { DeckNote(it) }

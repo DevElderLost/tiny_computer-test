@@ -328,6 +328,8 @@ object BionicWine {
             env += "TINY_BIONIC_WINE_DIR" to imported.absolutePath
             env += "TINY_BIONIC_WINE_NAME" to Cfg.bionicWineImport
         }
+        BionicImport.layerDir(ctx, BionicImport.DXVK)?.let { env += "TINY_BIONIC_DXVK_DIR" to it.absolutePath }
+        BionicImport.layerDir(ctx, BionicImport.VKD3D)?.let { env += "TINY_BIONIC_VKD3D_DIR" to it.absolutePath }
         runCatching { BionicImport.applyFex(ctx, tool, imported ?: File(tool, "files")) }
             .onFailure { Log.w(TAG, "FEX impor", it) }
         env += "TINY_BIONIC_RUNTIME" to TinyEnv.runtimeDir().absolutePath

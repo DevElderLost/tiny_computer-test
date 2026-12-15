@@ -16,6 +16,7 @@ import java.io.InputStream
  * Import .wcp (tar.zst / tar.xz + profile.json) untuk menimpa bawaan paket DroidDeck-Bionic:
  *  - Proton/Wine (mis. hasil build proton-wayland-test) -> bionic/wine-import/<nama>/files
  *  - FEXCore -> bionic/fex-import/<nama>
+ *  - DXVK / VKD3D -> bionic/{dxvk,vkd3d}-import/<nama>/{aarch64-windows,i386-windows}
  * Runtime (Vulkan adapter, preload, pustaka) tetap dari DroidDeck-Bionic.
  */
 object BionicImport {
@@ -36,6 +37,54 @@ object BionicImport {
 
     private fun fexDir(ctx: Context): File? =
         Cfg.bionicFexImport.takeIf { it.isNotEmpty() }?.let { File(fexRoot(ctx), it) }?.takeIf { it.isDirectory }
+
+    const val DXVK = "dxvk"
+    const val VKD3D = "vkd3d"
+
+    private fun layerRoot(ctx: Context, kind: String) = File(BionicWine.root(ctx), "$kind-import")
+    fun layerList(ctx: Context, kind: String): List<String> = dirs(layerRoot(ctx, kind))
+    private fun layerSelected(kind: String) = if (kind == DXVK) Cfg.bionicDxvkImport else Cfg.bionicVkd3dImport
+
+    /** Folder DXVK/VKD3D impor yang dipilih, atau null = bawaan. */
+    fun layerDir(ctx: Context, kind: String): File? =
+        layerSelected(kind).takeIf { it.isNotEmpty() }?.let { File(layerRoot(ctx, kind), it) }?.takeIf { it.isDirectory }
+
+    fun deleteLayer(ctx: Context, kind: String, name: String) {
+        if (name.isNotEmpty()) File(layerRoot(ctx, kind), name).deleteRecursively()
+    }
+
+    /** Import DXVK atau VKD3D: hanya berkas .dll yang tujuannya ${system32} / ${syswow64} di profile.json. */
+    fun importLayer(ctx: Context, uri: Uri, kind: String): String = staged(layerRoot(ctx, kind)) { tmp ->
+        val src = File(tmp, "src").apply { mkdirs() }
+        extract(ctx, uri, src)
+        val p = profile(src)
+        val type = p.optString("type").lowercase()
+        if (!type.startsWith(kind)) throw IOException("Ini bukan .wcp ${kind.uppercase()} (${p.optString("type")})")
+        val pkg = File(tmp, "pkg").apply { mkdirs() }
+        val files = p.optJSONArray("files") ?: throw IOException("profile.json tanpa daftar files")
+        var count = 0
+        for (i in 0 until files.length()) {
+            val item = files.getJSONObject(i)
+            val target = item.optString("target")
+            val arch = when {
+                target.startsWith("\${system32}/") -> "aarch64-windows"
+                target.startsWith("\${syswow64}/") -> "i386-windows"
+                else -> continue
+            }
+            val name = target.substringAfterLast('/')
+            val from = File(src, item.optString("source"))
+            if (!name.endsWith(".dll", true) || !from.isFile) continue
+            if (!from.canonicalPath.startsWith(src.canonicalPath + "/")) throw IOException("Jalur tidak aman: $from")
+            from.copyTo(File(pkg, "$arch/${name.lowercase()}"), overwrite = true)
+            count++
+        }
+        if (count == 0) throw IOException("Tidak ada DLL di dalam .wcp")
+        val name = label(p)
+        val dst = File(layerRoot(ctx, kind), name)
+        dst.deleteRecursively()
+        if (!pkg.renameTo(dst)) throw IOException("Gagal memindahkan ${kind.uppercase()}")
+        name
+    }
 
     fun delete(ctx: Context, fex: Boolean, name: String) {
         if (name.isEmpty()) return

@@ -28,6 +28,9 @@ WD=${TINY_BIONIC_WINE_DIR:-$F}
 LINKER=/system/bin/linker64
 VERSION=$(awk '{print $2}' "$TOOL/version" 2>/dev/null)
 [ "$WD" = "$F" ] || VERSION="$VERSION+${TINY_BIONIC_WINE_NAME:-import}"
+# DXVK/VKD3D impor ikut menentukan penanda prefix, supaya ganti versi menautkan ulang DLL-nya
+[ -z "${TINY_BIONIC_DXVK_DIR:-}" ] || VERSION="$VERSION+dxvk=${TINY_BIONIC_DXVK_DIR##*/}"
+[ -z "${TINY_BIONIC_VKD3D_DIR:-}" ] || VERSION="$VERSION+vkd3d=${TINY_BIONIC_VKD3D_DIR##*/}"
 
 mkdir -p "$COMPAT"
 LOG=${TINY_BIONIC_LOG:-$COMPAT/tiny-bionic.log}
@@ -92,6 +95,23 @@ else
   echo "PERINGATAN: driver Turnip Android tidak ada ($DRV); adapter memakai libvulkan sistem"
 fi
 export VK_ICD_FILENAMES=$PACK/adapter/icd.json
+
+# Adreno 60x/61x tanpa multiview hardware: Turnip hanya melaporkan Vulkan 1.0 sehingga DXVK ("butuh 1.3") melewati GPU.
+# TU_DEBUG=noconform membuka 1.3 + multiViewport (tidak lolos uji konformansi). Bila sysfs tidak bisa dibaca, pakai
+# tanda CPU ARMv8.0 (tanpa "atomics") sebagai penanda perangkat kelas itu.
+GPU=$(cat /sys/class/kgsl/kgsl-3d0/gpu_model 2>/dev/null)
+NEED_NC=0
+case "$GPU" in
+  Adreno60*|Adreno61*) NEED_NC=1 ;;
+  "") grep -m1 '^Features' /proc/cpuinfo 2>/dev/null | grep -qw atomics || NEED_NC=1 ;;
+esac
+if [ "$NEED_NC" = 1 ]; then
+  case ",${TU_DEBUG:-}," in
+    *,noconform,*) ;;
+    *) export TU_DEBUG="${TU_DEBUG:+$TU_DEBUG,}noconform" ;;
+  esac
+fi
+echo "gpu: ${GPU:-tidak terbaca} TU_DEBUG=${TU_DEBUG:-}"
 
 if [ "$GFX" = vortek ]; then
   if [ -f "${TINY_BIONIC_VORTEK_ICD:-/nonexistent}" ]; then
@@ -252,6 +272,11 @@ prepare_prefix() {
   for c in dxvk vkd3d-proton; do
     C=$WD/lib/wine/$c
     [ -d "$C" ] || C=$F/lib/wine/$c
+    case $c in
+      dxvk) [ -z "${TINY_BIONIC_DXVK_DIR:-}" ] || C=$TINY_BIONIC_DXVK_DIR ;;
+      vkd3d-proton) [ -z "${TINY_BIONIC_VKD3D_DIR:-}" ] || C=$TINY_BIONIC_VKD3D_DIR ;;
+    esac
+    echo "$c: $C"
     link_dir "$C/aarch64-windows" "$P/drive_c/windows/system32"
     link_dir "$C/i386-windows" "$P/drive_c/windows/syswow64"
   done

@@ -186,6 +186,14 @@ object Cfg {
     var bionicFexImport: String
         get() = TinyPrefs.getString("bionicFexImport", "")
         set(v) = TinyPrefs.setString("bionicFexImport", v)
+    /** Nama DXVK .wcp impor untuk bionic; kosong = bawaan. */
+    var bionicDxvkImport: String
+        get() = TinyPrefs.getString("bionicDxvkImport", "")
+        set(v) = TinyPrefs.setString("bionicDxvkImport", v)
+    /** Nama VKD3D .wcp impor untuk bionic; kosong = bawaan. */
+    var bionicVkd3dImport: String
+        get() = TinyPrefs.getString("bionicVkd3dImport", "")
+        set(v) = TinyPrefs.setString("bionicVkd3dImport", v)
     /** Driver Android (adrenotools) khusus renderer Vortek; kosong = driver sistem (libvulkan.so), bawaan Winlator. Terpisah dari [androidDriver] compositor. */
     var vortekDriver: String
         get() = TinyPrefs.getString("vortekDriver", "")
