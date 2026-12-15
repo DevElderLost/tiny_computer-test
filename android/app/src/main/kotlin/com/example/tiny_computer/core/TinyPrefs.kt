@@ -194,6 +194,30 @@ object Cfg {
     var bionicVkd3dImport: String
         get() = TinyPrefs.getString("bionicVkd3dImport", "")
         set(v) = TinyPrefs.setString("bionicVkd3dImport", v)
+    /** Preset FEX bionic: "" = bawaan DroidDeck, stability, compat, performance, custom. */
+    var bionicFexPreset: String
+        get() = TinyPrefs.getString("bionicFexPreset", "")
+        set(v) = TinyPrefs.setString("bionicFexPreset", v)
+    /** Opsi FEX untuk preset kustom, format "tso=1,vtso=0,...,max=500". */
+    var bionicFexCustom: String
+        get() = TinyPrefs.getString("bionicFexCustom", "")
+        set(v) = TinyPrefs.setString("bionicFexCustom", v)
+    /** Id Turnip Android (adrenotools) khusus Wine bionic; kosong = ikut pilihan shortcut/global. */
+    var bionicTurnip: String
+        get() = TinyPrefs.getString("bionicTurnip", "")
+        set(v) = TinyPrefs.setString("bionicTurnip", v)
+    /** Nama paket emulator x86 alternatif (.wcp Cross86) untuk bionic; kosong = FEX. */
+    var bionicCross86Import: String
+        get() = TinyPrefs.getString("bionicCross86Import", "")
+        set(v) = TinyPrefs.setString("bionicCross86Import", v)
+    /** Wine bionic Wayland langsung: MESA_VK_WSI_DEBUG=forcesync (WSI menunggu GPU selesai sebelum frame diserahkan). */
+    var bionicWaylandForceSync: Boolean
+        get() = TinyPrefs.getBool("bionicWaylandForceSync", true)
+        set(v) = TinyPrefs.setBool("bionicWaylandForceSync", v)
+    /** Wine bionic Wayland langsung: buffer gralloc game dipasang langsung di display layer (tanpa salinan compositor). */
+    var bionicWaylandZeroCopy: Boolean
+        get() = TinyPrefs.getBool("bionicWaylandZeroCopy", true)
+        set(v) = TinyPrefs.setBool("bionicWaylandZeroCopy", v)
     /** Driver Android (adrenotools) khusus renderer Vortek; kosong = driver sistem (libvulkan.so), bawaan Winlator. Terpisah dari [androidDriver] compositor. */
     var vortekDriver: String
         get() = TinyPrefs.getString("vortekDriver", "")

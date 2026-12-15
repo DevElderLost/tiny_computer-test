@@ -149,7 +149,7 @@ object BionicWine {
         )
         val errors = ArrayList<String>()
         for ((name, cmd) in attempts) {
-            dest.deleteRecursively(); dest.mkdirs()
+            dest.deleteTreeSafe(); dest.mkdirs()
             val pb = ProcessBuilder("/system/bin/sh", "-c", cmd).directory(File(data)).redirectErrorStream(true)
             pb.environment().apply {
                 put("PATH", "$data/bin:" + (get("PATH") ?: "/system/bin"))
@@ -182,26 +182,26 @@ object BionicWine {
                 ?: throw IOException("Berkas checksum tidak berisi sha512")
             if (!sha512(archive).equals(expected, ignoreCase = true)) throw IOException("Checksum tidak cocok; unduhan dibuang")
             progress("Mengekstrak (beberapa menit)")
-            staging.deleteRecursively(); staging.mkdirs()
+            staging.deleteTreeSafe(); staging.mkdirs()
             extract(archive, staging, asset.name.endsWith(".xz"))
             val top = staging.listFiles()?.singleOrNull { it.isDirectory && File(it, WINE_REL).isFile }
                 ?: throw IOException("Isi paket tidak dikenali (tidak ada $WINE_REL)")
-            root.listFiles()?.filter { it.isDirectory && it.name.startsWith("DroidDeck-Bionic") }?.forEach { it.deleteRecursively() }
+            root.listFiles()?.filter { it.isDirectory && it.name.startsWith("DroidDeck-Bionic") }?.forEach { it.deleteTreeSafe() }
             if (!top.renameTo(File(root, top.name))) throw IOException("Gagal memindahkan paket ke ${root.path}")
             File(root, top.name).setLastModified(System.currentTimeMillis())
             Log.i(TAG, "terpasang ${top.name}")
             return top.name
         } finally {
             archive.delete()
-            staging.deleteRecursively()
+            staging.deleteTreeSafe()
         }
     }
 
     /** Menghapus paket dan prefix (data game di prefix ikut hilang). */
     fun remove(ctx: Context) {
         killAll(ctx)
-        root(ctx).listFiles()?.filter { it.name.startsWith("DroidDeck-Bionic") }?.forEach { it.deleteRecursively() }
-        File(root(ctx), "compat").deleteRecursively()
+        root(ctx).listFiles()?.filter { it.name.startsWith("DroidDeck-Bionic") }?.forEach { it.deleteTreeSafe() }
+        File(root(ctx), "compat").deleteTreeSafe()
     }
 
     // ------------------------------------------------------------------ jalankan
@@ -291,6 +291,23 @@ object BionicWine {
     }
 
     /**
+     * true bila [appId] jalan lewat bionic dengan Wayland langsung DAN zero-copy diinginkan: pengaturan global
+     * [Cfg.bionicWaylandZeroCopy], ditimpa env shortcut `TINY_BIONIC_ZEROCOPY=0/1`. Dipanggil DisplayActivity sebelum
+     * compositor dipasang ke layar (jalur X++ / Termux:X11 sudah keluar lebih awal, jadi tidak perlu diperiksa di sini).
+     */
+    fun waylandZeroCopy(ctx: Context, appId: String?): Boolean {
+        if (appId == null || !Cfg.bionicWine || toolDir(ctx) == null) return false
+        val app = DesktopApps.find(appId) ?: return false
+        val s = ShortcutPrefs.get(appId)
+        val w = words(ShortcutRunner.effectiveCommand(app, s))
+        if (w.size < 2 || w[0].substringAfterLast('/') !in WINE_BINS) return false
+        val env = ShortcutRunner.effectiveEnv(app, s)
+        if (effectiveGfx(ctx, env, Launcher.guiStarted || Launcher.appSessionDesktop) != GFX_WAYLAND) return false
+        val opt = envPairs(env).lastOrNull { it.first == "TINY_BIONIC_ZEROCOPY" }?.second
+        return if (opt != null) opt != "0" else Cfg.bionicWaylandZeroCopy
+    }
+
+    /**
      * Skrip sh host untuk [appId], atau null bila shortcut ini tidak lewat jalur bionic (saklar mati, paket belum
      * terpasang, atau perintahnya bukan `wine ...`). Dipakai Launcher sebagai pengganti proot aplikasi.
      */
@@ -330,6 +347,19 @@ object BionicWine {
         }
         BionicImport.layerDir(ctx, BionicImport.DXVK)?.let { env += "TINY_BIONIC_DXVK_DIR" to it.absolutePath }
         BionicImport.layerDir(ctx, BionicImport.VKD3D)?.let { env += "TINY_BIONIC_VKD3D_DIR" to it.absolutePath }
+        BionicImport.layerDir(ctx, BionicImport.CROSS86)?.let { dir ->
+            // Paket yang memakai LSE tidak boleh dijalankan di CPU ARMv8.0 (ilegal instruksi): jatuh kembali ke FEX
+            if (BionicImport.emulatorLse(dir) > 20 && !BionicImport.cpuHasLse()) {
+                Log.w(TAG, "Cross86 ${dir.name} memakai instruksi LSE tetapi CPU tanpa 'atomics'; memakai FEX")
+            } else {
+                env += "TINY_BIONIC_X86EMU_DIR" to dir.absolutePath
+                BionicImport.emulatorNames(dir).let { (amd64, x86) ->
+                    if (amd64.isNotEmpty()) env += "TINY_BIONIC_EMU_AMD64" to amd64
+                    if (x86.isNotEmpty()) env += "TINY_BIONIC_EMU_X86" to x86
+                    if (x86.isNotEmpty()) env += "TINY_BIONIC_HODLL" to x86
+                }
+            }
+        }
         runCatching { BionicImport.applyFex(ctx, tool, imported ?: File(tool, "files")) }
             .onFailure { Log.w(TAG, "FEX impor", it) }
         // Lapisan VK_LAYER_TINY_features (CMake: libVkLayer_tiny_features.so di nativeLibraryDir); dipasang skrip bila bukan Vortek
@@ -340,12 +370,14 @@ object BionicWine {
         if (desktop.isNotEmpty()) env += "TINY_BIONIC_DESKTOP" to desktop
         logPath()?.let { env += "TINY_BIONIC_LOG" to it }
         env += "TINY_BIONIC_GFX" to gfx
+        // env shortcut ditambahkan sesudah ini, jadi TINY_BIONIC_FORCESYNC=0/1 di shortcut menimpa pengaturan global
+        if (gfx == GFX_WAYLAND) env += "TINY_BIONIC_FORCESYNC" to if (Cfg.bionicWaylandForceSync) "1" else "0"
         env += "TINY_BIONIC_AUDIO" to Cfg.defaultAudioPort.toString()
         env += "TINY_BIONIC_DISPLAY" to ":4"
         if (work.isNotEmpty()) env += "TINY_BIONIC_WORKDIR" to work
         runCatching {
             val loader = TurnipLoader(ctx)
-            loader.install(ShortcutPrefs.androidDriver(appId))?.let { id ->
+            loader.install(Cfg.bionicTurnip.ifEmpty { ShortcutPrefs.androidDriver(appId) })?.let { id ->
                 env += "TINY_BIONIC_DRV" to loader.driverPath(id)
                 loader.libraryName(id)?.let { env += "TINY_BIONIC_DRVLIB" to it }
             }
@@ -363,6 +395,8 @@ object BionicWine {
             val i = kv.indexOf('=')
             if (i > 0) env += kv.substring(0, i) to kv.substring(i + 1)
         }
+        // preset FEX dari setelan bionic (kosong = bawaan skrip); env shortcut di bawah tetap menimpanya
+        env += BionicFex.env()
         // env shortcut terakhir: menimpa bawaan di atas (mis. TINY_BIONIC_GFX=zink, FEX_*, WINEDEBUG)
         env += envPairs(ShortcutRunner.effectiveEnv(app, s))
 

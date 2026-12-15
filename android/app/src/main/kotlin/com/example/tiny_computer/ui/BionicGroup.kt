@@ -9,9 +9,11 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import com.example.tiny_computer.core.BionicFex
 import com.example.tiny_computer.core.BionicImport
 import com.example.tiny_computer.core.BionicWine
 import com.example.tiny_computer.core.Cfg
+import com.example.tiny_computer.core.VulkanDrivers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -32,6 +34,8 @@ fun BionicGroup() {
 
     var wineSel by remember { mutableStateOf(Cfg.bionicWineImport) }
     var fexSel by remember { mutableStateOf(Cfg.bionicFexImport) }
+    var fexPreset by remember { mutableStateOf(Cfg.bionicFexPreset) }
+    var fexOpts by remember { mutableStateOf(BionicFex.custom()) }
     var rev by remember { mutableStateOf(0) }
     var note by remember { mutableStateOf<String?>(null) }
     val wines = remember(rev) { BionicImport.wineList(ctx) }
@@ -82,6 +86,48 @@ fun BionicGroup() {
                 rev++
             }.onFailure { error = it.message ?: it.javaClass.simpleName }
             busy = null
+        }
+    }
+    var emuSel by remember { mutableStateOf(Cfg.bionicCross86Import) }
+    var wlForceSync by remember { mutableStateOf(Cfg.bionicWaylandForceSync) }
+    var wlZeroCopy by remember { mutableStateOf(Cfg.bionicWaylandZeroCopy) }
+    var turnipSel by remember { mutableStateOf(Cfg.bionicTurnip) }
+    val emus = remember(rev) { BionicImport.layerList(ctx, BionicImport.CROSS86) }
+    val turnips = remember(rev) { VulkanDrivers.installedAndroid(ctx) }
+    val emuPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
+        if (u != null) {
+            if (busy == null) {
+                error = null
+                busy = "mengimpor .wcp…"
+                scope.launch {
+                    val r = withContext(Dispatchers.IO) {
+                        runCatching { BionicWine.killAll(ctx); BionicImport.importLayer(ctx, u, BionicImport.CROSS86) }
+                    }
+                    r.onSuccess {
+                        emuSel = it; Cfg.bionicCross86Import = it; rev++
+                        val lse = BionicImport.layerLse(ctx, BionicImport.CROSS86, it)
+                        if (lse > 20 && !BionicImport.cpuHasLse()) note = "Peringatan: Cross86 ini berisi $lse instruksi LSE, sedangkan CPU perangkat tidak mendukung LSE; saat dijalankan otomatis memakai FEX."
+                    }.onFailure { error = it.message ?: it.javaClass.simpleName }
+                    busy = null
+                }
+            }
+        }
+    }
+    val turnipPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u ->
+        if (u != null) {
+            if (busy == null) {
+                error = null
+                busy = "mengimpor Turnip…"
+                scope.launch {
+                    val r = withContext(Dispatchers.IO) { runCatching { VulkanDrivers.importDriver(ctx, u) } }
+                    r.onSuccess { res ->
+                        val id = res.androidId
+                        if (id == null) error = "Bukan Turnip Android (adrenotools: meta.json + libraryName bionic aarch64)."
+                        else { turnipSel = id; Cfg.bionicTurnip = id; rev++ }
+                    }.onFailure { error = it.message ?: it.javaClass.simpleName }
+                    busy = null
+                }
+            }
         }
     }
     val winePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) import(false, u) }
@@ -140,6 +186,25 @@ fun BionicGroup() {
             DeckActionRow("Import FEXCore (.wcp)", "CPU tanpa LSE butuh FEX build ARMv8.0.", "Import") {
                 fexPicker.launch(arrayOf("*/*"))
             }
+            DeckChoiceRow(
+                "Preset FEX",
+                "Stabil/Kompatibel: TSO penuh, paling aman tetapi lambat. Cepat: TSO mati, game multithread bisa crash atau macet. " +
+                    "FEX_* di env shortcut tetap menang.",
+                BionicFex.CHOICES, fexPreset,
+            ) { fexPreset = it; Cfg.bionicFexPreset = it }
+            if (fexPreset == "custom") {
+                fun set(o: BionicFex.Opts) { fexOpts = o; BionicFex.saveCustom(o) }
+                DeckToggleRow("TSO", "Urutan memori x86 (FEX_TSOENABLED). Biaya terbesar di CPU tanpa LSE.", fexOpts.tso) { set(fexOpts.copy(tso = it)) }
+                DeckToggleRow("TSO vektor", "FEX_VECTORTSOENABLED", fexOpts.vectorTso) { set(fexOpts.copy(vectorTso = it)) }
+                DeckToggleRow("TSO memcpy/memset", "FEX_MEMCPYSETTSOENABLED", fexOpts.memcpyTso) { set(fexOpts.copy(memcpyTso = it)) }
+                DeckToggleRow("Half-barrier TSO", "FEX_HALFBARRIERTSOENABLED", fexOpts.halfBarrier) { set(fexOpts.copy(halfBarrier = it)) }
+                DeckToggleRow("x87 presisi dikurangi", "Lebih cepat; beberapa game lama butuh presisi penuh (FEX_X87REDUCEDPRECISION).", fexOpts.x87Reduced) { set(fexOpts.copy(x87Reduced = it)) }
+                DeckToggleRow("Multiblock", "Menggabungkan blok kode saat JIT (FEX_MULTIBLOCK).", fexOpts.multiblock) { set(fexOpts.copy(multiblock = it)) }
+                DeckChoiceRow(
+                    "Instruksi maksimum per blok", "Kecil = lebih stabil, besar = lebih cepat (FEX_MAXINST).",
+                    BionicFex.MAX_INST.map { it to it.toString() }, fexOpts.maxInst,
+                ) { set(fexOpts.copy(maxInst = it)) }
+            }
             if (wineSel.isNotEmpty()) {
                 DeckActionRow("Hapus Proton terpilih", "Termasuk prefix-nya.", "Hapus") {
                     if (busy != null) return@DeckActionRow
@@ -182,6 +247,50 @@ fun BionicGroup() {
                     selectLayer(BionicImport.VKD3D, ""); rev++
                 }
             }
+            DeckChoiceRow(
+                "Turnip (bionic)",
+                "Driver Vulkan khusus Wine bionic. Otomatis = ikut pilihan shortcut/global; bawaan APK: turnip25.1.0 (Adreno 7xx dan " +
+                    "yang tak dikenal) atau turnip-sdk36 (8xx). Impor Turnip lain untuk versi berbeda.",
+                listOf("" to "Otomatis") + turnips.map { it to VulkanDrivers.label(ctx, it, false) },
+                if (turnipSel in turnips) turnipSel else "",
+            ) { turnipSel = it; Cfg.bionicTurnip = it }
+            DeckActionRow("Import Turnip (.zip/.tzst)", "Turnip Android (adrenotools); tidak mengubah driver compositor.", "Import") {
+                turnipPicker.launch(arrayOf("*/*"))
+            }
+            if (turnipSel.isNotEmpty() && turnipSel in turnips && turnipSel !in setOf("turnip25.1.0", "turnip-sdk36")) {
+                DeckActionRow("Hapus Turnip terpilih", VulkanDrivers.label(ctx, turnipSel, false), "Hapus") {
+                    if (busy != null) return@DeckActionRow
+                    VulkanDrivers.removeAndroid(ctx, turnipSel)
+                    turnipSel = ""; Cfg.bionicTurnip = ""; rev++
+                }
+            }
+            DeckChoiceRow(
+                "Emulator x86 (Cross86)",
+                "Pengganti FEX untuk 64-bit (ARM64EC) dan 32-bit (WoW64) sekaligus, format .wcp Cross86 dari Winlator.",
+                listOf("" to "FEX") + emus.map { it to it }, emuSel,
+            ) { emuSel = it; Cfg.bionicCross86Import = it }
+            DeckActionRow("Import emulator x86 (.wcp)", "Paket Cross86 Winlator (cross86-arm64ec.dll + cross86-wow64.dll).", "Import") {
+                emuPicker.launch(arrayOf("*/*"))
+            }
+            if (emuSel.isNotEmpty()) {
+                DeckActionRow("Hapus emulator terpilih", "Kembali ke FEX pada peluncuran berikutnya.", "Hapus") {
+                    if (busy != null) return@DeckActionRow
+                    BionicImport.deleteLayer(ctx, BionicImport.CROSS86, emuSel)
+                    emuSel = ""; Cfg.bionicCross86Import = ""; rev++
+                }
+            }
+            DeckToggleRow(
+                "Sync Frame (Wayland langsung)",
+                "WSI menunggu GPU selesai sebelum frame diserahkan (MESA_VK_WSI_DEBUG=forcesync). Mencegah frame setengah jadi/berkedip " +
+                    "di kernel tanpa sinkron dma-buf. Env shortcut TINY_BIONIC_FORCESYNC=0/1 menimpa.",
+                wlForceSync,
+            ) { wlForceSync = it; Cfg.bionicWaylandForceSync = it }
+            DeckToggleRow(
+                "Zero-copy (Wayland langsung)",
+                "Buffer game langsung di display layer tanpa salinan compositor. Berlaku di peluncuran berikutnya; efek layar (upscaler, CAS) " +
+                    "menahan jalur ini. Env shortcut TINY_BIONIC_ZEROCOPY=0/1 menimpa.",
+                wlZeroCopy,
+            ) { wlZeroCopy = it; Cfg.bionicWaylandZeroCopy = it }
             note?.let { DeckNote(it) }
             DeckActionRow("Hapus paket dan prefix", "Data game di prefix bionic ikut terhapus.", "Hapus") {
                 if (busy != null) return@DeckActionRow

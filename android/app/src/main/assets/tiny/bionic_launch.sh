@@ -32,6 +32,8 @@ VERSION=$(awk '{print $2}' "$TOOL/version" 2>/dev/null)
 [ -z "${TINY_BIONIC_DXVK_DIR:-}" ] || VERSION="$VERSION+dxvk=${TINY_BIONIC_DXVK_DIR##*/}"
 [ -z "${TINY_BIONIC_VKD3D_DIR:-}" ] || VERSION="$VERSION+vkd3d=${TINY_BIONIC_VKD3D_DIR##*/}"
 
+[ -z "${TINY_BIONIC_X86EMU_DIR:-}" ] || VERSION="$VERSION+emu=${TINY_BIONIC_X86EMU_DIR##*/}"
+
 mkdir -p "$COMPAT"
 LOG=${TINY_BIONIC_LOG:-$COMPAT/tiny-bionic.log}
 if ! : >> "$LOG" 2>/dev/null; then LOG=$COMPAT/tiny-bionic.log; fi
@@ -73,7 +75,7 @@ export FEX_SILENTLOG=${FEX_SILENTLOG:-0} FEX_OUTPUTLOG=${FEX_OUTPUTLOG:-stderr}
 # Sinkronisasi: ntsync ruang-pengguna (Android tanpa /dev/ntsync) dengan esync sebagai cadangan
 export WINENTSYNC=${WINENTSYNC:-1} WINEESYNC=${WINEESYNC:-1}
 export NTSYNC_SHM=$COMPAT/ntsync-shm
-export HODLL=libwow64fex.dll
+export HODLL=${TINY_BIONIC_HODLL:-libwow64fex.dll}
 # FEX: bawaan DroidDeck-Proton; FEX_* dari lingkungan shortcut menang
 export FEX_TSOENABLED=${FEX_TSOENABLED:-1} FEX_VECTORTSOENABLED=${FEX_VECTORTSOENABLED:-0} \
   FEX_MEMCPYSETTSOENABLED=${FEX_MEMCPYSETTSOENABLED:-0} FEX_HALFBARRIERTSOENABLED=${FEX_HALFBARRIERTSOENABLED:-1} \
@@ -156,6 +158,16 @@ case "$GFX" in
     OVR="$OVR;winex11.drv=d"
     LIBS=$WD/lib:$PACK/lib:/system/lib64
     echo "tampilan: Wayland langsung ($RTD/$WAYLAND_DISPLAY)"
+    # Kernel tanpa ioctl sinkron dma-buf: compositor tidak tahu kapan GPU selesai menggambar, frame bisa tampil setengah jadi.
+    # forcesync membuat WSI menunggu frame selesai sebelum diserahkan (seperti "Sync Frame" Winlator, di sesi Wayland native
+    # selalu menyala). Matikan: TINY_BIONIC_FORCESYNC=0 (env shortcut) atau saklar di Pengaturan bionic.
+    if [ "${TINY_BIONIC_FORCESYNC:-1}" != 0 ]; then
+      case ",${MESA_VK_WSI_DEBUG:-}," in
+        *,forcesync,*) ;;
+        *) export MESA_VK_WSI_DEBUG=${MESA_VK_WSI_DEBUG:+$MESA_VK_WSI_DEBUG,}forcesync ;;
+      esac
+      echo "WSI: forcesync (MESA_VK_WSI_DEBUG=$MESA_VK_WSI_DEBUG)"
+    fi
     if [ -S "$RTD/$WAYLAND_DISPLAY" ]; then echo "soket Wayland: ada"; else echo "PERINGATAN: soket Wayland $RTD/$WAYLAND_DISPLAY TIDAK ADA (compositor belum jalan?)"; fi
     ;;
   zink)
@@ -298,6 +310,11 @@ prepare_prefix() {
     link_dir "$C/aarch64-windows" "$P/drive_c/windows/system32"
     link_dir "$C/i386-windows" "$P/drive_c/windows/syswow64"
   done
+  if [ -n "${TINY_BIONIC_X86EMU_DIR:-}" ]; then
+    echo "emulator x86 alternatif: $TINY_BIONIC_X86EMU_DIR"
+    link_dir "$TINY_BIONIC_X86EMU_DIR/aarch64-windows" "$P/drive_c/windows/system32"
+    link_dir "$TINY_BIONIC_X86EMU_DIR/i386-windows" "$P/drive_c/windows/syswow64"
+  fi
   # Profil layer ini selalu C:\users\xuser, Proton memakai steamuser: saling tautan supaya save sama
   U=$P/drive_c/users
   if [ -d "$U/steamuser" ] && [ ! -e "$U/xuser" ]; then ln -s steamuser "$U/xuser"
@@ -306,6 +323,15 @@ prepare_prefix() {
   [ -e "$P/dosdevices/z:" ] || ln -s / "$P/dosdevices/z:"
   echo "$(date +%H:%M:%S) builtin ditautkan; mengimpor desktop.reg"
   wine_ regedit /S "$(winpath "$TOOL/bionic/desktop.reg")"
+  # Emulator x86: Wine memilih DLL-nya dari HKLM\Software\Microsoft\Wow64\{amd64,x86} (nama DLL di system32, tanpa path).
+  # Seperti Winlator, nilai ini tidak boleh kosong: ditulis saat Cross86 dipilih dan dikembalikan ke FEX saat dicabut.
+  EMU=${TINY_BIONIC_EMU_AMD64:-}
+  if [ -n "$EMU" ] || { [ -f "$P/.tiny-bionic" ] && grep -q '+emu=' "$P/.tiny-bionic"; }; then
+    printf 'Windows Registry Editor Version 5.00\r\n\r\n[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Wow64\\amd64]\r\n@="%s"\r\n\r\n[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Wow64\\x86]\r\n@="%s"\r\n' \
+      "${EMU:-libarm64ecfex.dll}" "${TINY_BIONIC_EMU_X86:-libwow64fex.dll}" > "$COMPAT/emulator.reg"
+    wine_ regedit /S "$(winpath "$COMPAT/emulator.reg")"
+    echo "Wow64 amd64=${EMU:-libarm64ecfex.dll} x86=${TINY_BIONIC_EMU_X86:-libwow64fex.dll}"
+  fi
   echo "$(date +%H:%M:%S) regedit selesai; menutup wineserver prefix"
   n=0
   while [ $n -lt 120 ] && programs_left; do sleep 1; n=$((n + 1)); done

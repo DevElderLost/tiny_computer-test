@@ -43,6 +43,7 @@ import com.example.tiny_computer.controls.ControllerMode
 import com.example.tiny_computer.controls.ExternalControllerHandler
 import com.example.tiny_computer.controls.ProfileControlsView
 import com.example.tiny_computer.controls.ProfileStore
+import com.example.tiny_computer.core.BionicWine
 import com.example.tiny_computer.core.Cfg
 import com.example.tiny_computer.core.Launcher
 import com.example.tiny_computer.core.NavRequest
@@ -584,6 +585,11 @@ class DisplayActivity : ComponentActivity(), SurfaceHolder.Callback {
             Log.i(TAG, "hdr: " + (if (hdrOn) "on" else if (hdrWanted) "wanted but ${probe.reason}" else "off") +
                 " - display ${probe.formats.ifEmpty { "SDR" }}")
         }
+        // Zero-copy: Wine bionic Wayland langsung menyerahkan buffer gralloc-nya ke display layer, seperti Winlator.
+        // Compositor hidup lebih lama dari sesi, jadi saklar ditetapkan ulang di tiap peluncuran (HDR tetap memaksanya menyala).
+        // Efek layar (upscaler, CAS, deband) menahan jalur layer sendiri; set_mode compositor tidak berbuat apa-apa bila nilainya sama.
+        val hdrZeroCopy = runCatching { android.system.Os.getenv("DROIDDECK_WAYLAND_HDR") == "1" }.getOrDefault(false)
+        WaylandCompositor.nativeSetZeroCopy(hdrZeroCopy || BionicWine.waylandZeroCopy(this, currentApp))
         // log sesi compositor (Download/Wayland-logs/wayland-*.log) ikut saklar Pengaturan > Log; dibaca compositor
         // sekali saat dinyalakan, jadi perubahan saklar berlaku mulai peluncuran aplikasi berikutnya
         android.system.Os.setenv("TINY_WAYLAND_LOG", if (Cfg.launchLog) "1" else "0", true)

@@ -19,6 +19,12 @@ import java.io.InputStream
  *  - DXVK / VKD3D -> bionic/{dxvk,vkd3d}-import/<nama>/{aarch64-windows,i386-windows}
  * Runtime (Vulkan adapter, preload, pustaka) tetap dari DroidDeck-Bionic.
  */
+/**
+ * Menghapus pohon folder TANPA mengikuti symlink. Prefix Wine berisi dosdevices/z: -> / (seluruh Android);
+ * `File.deleteRecursively` masuk lewat tautan itu dan menghapus isi penyimpanan ponsel (mis. folder Download).
+ */
+internal fun File.deleteTreeSafe(): Boolean { SystemImport.deleteTree(this); return !exists() }
+
 object BionicImport {
     private val FEX_DLLS = listOf("libarm64ecfex.dll", "libwow64fex.dll")
     private val FEX_SOS = listOf("libarm64ecfex.so", "libwow64fex.so")
@@ -40,17 +46,36 @@ object BionicImport {
 
     const val DXVK = "dxvk"
     const val VKD3D = "vkd3d"
+    const val CROSS86 = "cross86"
+    // Cross86 (Winlator): menggantikan FEX untuk 64-bit (ARM64EC) dan 32-bit (WoW64) sekaligus; nama berkas tetap
+    private const val CROSS86_AMD64 = "cross86-arm64ec.dll"
+    private const val CROSS86_X86 = "cross86-wow64.dll"
 
     private fun layerRoot(ctx: Context, kind: String) = File(BionicWine.root(ctx), "$kind-import")
     fun layerList(ctx: Context, kind: String): List<String> = dirs(layerRoot(ctx, kind))
-    private fun layerSelected(kind: String) = if (kind == DXVK) Cfg.bionicDxvkImport else Cfg.bionicVkd3dImport
+    private fun layerSelected(kind: String) = when (kind) {
+        DXVK -> Cfg.bionicDxvkImport
+        CROSS86 -> Cfg.bionicCross86Import
+        else -> Cfg.bionicVkd3dImport
+    }
+
+    /** (DLL emulator 64-bit untuk registry Wow64\\amd64, DLL emulator 32-bit untuk Wow64\\x86 dan HODLL); kosong = tidak ada. */
+    fun emulatorNames(dir: File): Pair<String, String> = runCatching {
+        val j = JSONObject(File(dir, "emulator.json").readText())
+        j.optString("amd64") to j.optString("x86")
+    }.getOrDefault("" to "")
+
+    /** Jumlah instruksi LSE di DLL emulator paket [dir] (dihitung saat impor); 0 bila tidak diketahui. */
+    fun emulatorLse(dir: File): Int = runCatching { JSONObject(File(dir, "emulator.json").readText()).optInt("lse", 0) }.getOrDefault(0)
+
+    fun layerLse(ctx: Context, kind: String, name: String): Int = emulatorLse(File(layerRoot(ctx, kind), name))
 
     /** Folder DXVK/VKD3D impor yang dipilih, atau null = bawaan. */
     fun layerDir(ctx: Context, kind: String): File? =
         layerSelected(kind).takeIf { it.isNotEmpty() }?.let { File(layerRoot(ctx, kind), it) }?.takeIf { it.isDirectory }
 
     fun deleteLayer(ctx: Context, kind: String, name: String) {
-        if (name.isNotEmpty()) File(layerRoot(ctx, kind), name).deleteRecursively()
+        if (name.isNotEmpty()) File(layerRoot(ctx, kind), name).deleteTreeSafe()
     }
 
     /** Import DXVK atau VKD3D: hanya berkas .dll yang tujuannya ${system32} / ${syswow64} di profile.json. */
@@ -59,7 +84,8 @@ object BionicImport {
         extract(ctx, uri, src)
         val p = profile(src)
         val type = p.optString("type").lowercase()
-        if (!type.startsWith(kind)) throw IOException("Ini bukan .wcp ${kind.uppercase()} (${p.optString("type")})")
+        val typeOk = type.startsWith(kind)
+        if (!typeOk) throw IOException("Ini bukan .wcp ${kind.uppercase()} (${p.optString("type")})")
         val pkg = File(tmp, "pkg").apply { mkdirs() }
         val files = p.optJSONArray("files") ?: throw IOException("profile.json tanpa daftar files")
         var count = 0
@@ -73,23 +99,30 @@ object BionicImport {
             }
             val name = target.substringAfterLast('/')
             val from = File(src, item.optString("source"))
-            if (!name.endsWith(".dll", true) || !from.isFile) continue
+            // Cross86 juga membawa cross86-cache-service.exe di system32
+            if (!(name.endsWith(".dll", true) || (kind == CROSS86 && name.endsWith(".exe", true))) || !from.isFile) continue
             if (!from.canonicalPath.startsWith(src.canonicalPath + "/")) throw IOException("Jalur tidak aman: $from")
             from.copyTo(File(pkg, "$arch/${name.lowercase()}"), overwrite = true)
             count++
         }
         if (count == 0) throw IOException("Tidak ada DLL di dalam .wcp")
+        if (kind == CROSS86) {
+            val have = pkg.walkTopDown().filter { it.isFile }.map { it.name.lowercase() }.toSet()
+            if (CROSS86_AMD64 !in have || CROSS86_X86 !in have) throw IOException("Paket Cross86 harus berisi $CROSS86_AMD64 dan $CROSS86_X86 di \${system32}")
+            val lse = maxOf(countLse(File(pkg, "aarch64-windows/$CROSS86_AMD64")), countLse(File(pkg, "aarch64-windows/$CROSS86_X86")))
+            File(pkg, "emulator.json").writeText(JSONObject().put("amd64", CROSS86_AMD64).put("x86", CROSS86_X86).put("lse", lse).toString())
+        }
         val name = label(p)
         val dst = File(layerRoot(ctx, kind), name)
-        dst.deleteRecursively()
+        dst.deleteTreeSafe()
         if (!pkg.renameTo(dst)) throw IOException("Gagal memindahkan ${kind.uppercase()}")
         name
     }
 
     fun delete(ctx: Context, fex: Boolean, name: String) {
         if (name.isEmpty()) return
-        File(if (fex) fexRoot(ctx) else wineRoot(ctx), name).deleteRecursively()
-        if (!fex) File(BionicWine.root(ctx), "compat/$name").deleteRecursively()
+        File(if (fex) fexRoot(ctx) else wineRoot(ctx), name).deleteTreeSafe()
+        if (!fex) File(BionicWine.root(ctx), "compat/$name").deleteTreeSafe()
     }
 
     // ------------------------------------------------------------------ import
@@ -145,8 +178,8 @@ object BionicImport {
     private fun <T> staged(root: File, block: (File) -> T): T {
         root.mkdirs()
         val tmp = File(root, ".staging")
-        tmp.deleteRecursively(); tmp.mkdirs()
-        try { return block(tmp) } finally { tmp.deleteRecursively() }
+        tmp.deleteTreeSafe(); tmp.mkdirs()
+        try { return block(tmp) } finally { tmp.deleteTreeSafe() }
     }
 
     private fun profile(dir: File): JSONObject {
@@ -181,8 +214,8 @@ object BionicImport {
         }
         val name = label(p)
         val dst = File(wineRoot(ctx), name)
-        dst.deleteRecursively()
-        File(BionicWine.root(ctx), "compat/$name").deleteRecursively()
+        dst.deleteTreeSafe()
+        File(BionicWine.root(ctx), "compat/$name").deleteTreeSafe()
         if (!File(tmp, "pkg").renameTo(dst)) throw IOException("Gagal memindahkan paket")
         name
     }
@@ -200,7 +233,7 @@ object BionicImport {
         val lse = FEX_DLLS.maxOf { countLse(File(pkg, it)) }
         val name = label(p)
         val dst = File(fexRoot(ctx), name)
-        dst.deleteRecursively()
+        dst.deleteTreeSafe()
         if (!pkg.renameTo(dst)) throw IOException("Gagal memindahkan FEX")
         name to lse
     }
