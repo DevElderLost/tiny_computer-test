@@ -39,6 +39,13 @@ object TinyPrefs {
 
     fun setString(key: String, value: String) = sp.edit().putString(PFX + key, value).apply()
 
+    /** Menghapus semua kunci berawalan [prefix] (tanpa awalan internal "flutter."). */
+    fun removeKeys(prefix: String) {
+        val e = sp.edit()
+        sp.all.keys.filter { it.startsWith(PFX + prefix) }.forEach { e.remove(it) }
+        e.apply()
+    }
+
     fun getDouble(key: String, def: Double): Double {
         val raw = runCatching { sp.getString(PFX + key, null) }.getOrNull() ?: return def
         return raw.removePrefix(DOUBLE_PFX).toDoubleOrNull() ?: def

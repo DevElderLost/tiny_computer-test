@@ -38,11 +38,11 @@ object BionicImport {
         root.listFiles { f -> f.isDirectory && !f.name.startsWith(".") }?.map { it.name }?.sorted() ?: emptyList()
 
     /** Folder `files` Proton yang dipilih, atau null = bawaan DroidDeck. */
-    fun wineFiles(ctx: Context): File? =
-        Cfg.bionicWineImport.takeIf { it.isNotEmpty() }?.let { File(wineRoot(ctx), "$it/files") }?.takeIf { it.isDirectory }
+    fun wineFiles(ctx: Context, bc: BionicSettings): File? =
+        bc.wineImport.takeIf { it.isNotEmpty() }?.let { File(wineRoot(ctx), "$it/files") }?.takeIf { it.isDirectory }
 
-    private fun fexDir(ctx: Context): File? =
-        Cfg.bionicFexImport.takeIf { it.isNotEmpty() }?.let { File(fexRoot(ctx), it) }?.takeIf { it.isDirectory }
+    private fun fexDir(ctx: Context, bc: BionicSettings): File? =
+        bc.fexImport.takeIf { it.isNotEmpty() }?.let { File(fexRoot(ctx), it) }?.takeIf { it.isDirectory }
 
     const val DXVK = "dxvk"
     const val VKD3D = "vkd3d"
@@ -53,10 +53,10 @@ object BionicImport {
 
     private fun layerRoot(ctx: Context, kind: String) = File(BionicWine.root(ctx), "$kind-import")
     fun layerList(ctx: Context, kind: String): List<String> = dirs(layerRoot(ctx, kind))
-    private fun layerSelected(kind: String) = when (kind) {
-        DXVK -> Cfg.bionicDxvkImport
-        CROSS86 -> Cfg.bionicCross86Import
-        else -> Cfg.bionicVkd3dImport
+    private fun layerSelected(kind: String, bc: BionicSettings) = when (kind) {
+        DXVK -> bc.dxvkImport
+        CROSS86 -> bc.cross86Import
+        else -> bc.vkd3dImport
     }
 
     /** (DLL emulator 64-bit untuk registry Wow64\\amd64, DLL emulator 32-bit untuk Wow64\\x86 dan HODLL); kosong = tidak ada. */
@@ -71,15 +71,15 @@ object BionicImport {
     fun layerLse(ctx: Context, kind: String, name: String): Int = emulatorLse(File(layerRoot(ctx, kind), name))
 
     /** Folder DXVK/VKD3D impor yang dipilih, atau null = bawaan. */
-    fun layerDir(ctx: Context, kind: String): File? =
-        layerSelected(kind).takeIf { it.isNotEmpty() }?.let { File(layerRoot(ctx, kind), it) }?.takeIf { it.isDirectory }
+    fun layerDir(ctx: Context, kind: String, bc: BionicSettings): File? =
+        layerSelected(kind, bc).takeIf { it.isNotEmpty() }?.let { File(layerRoot(ctx, kind), it) }?.takeIf { it.isDirectory }
 
     /**
      * Folder Cross86 yang dipakai sesi ini: yang dipilih di pengaturan, atau (bila [forceLatest], mis. shortcut meminta
      * TINY_BIONIC_EMULATOR=cross86 tanpa pilihan global) paket terakhir yang terpasang. Null = tidak ada.
      */
-    fun cross86Dir(ctx: Context, forceLatest: Boolean): File? =
-        layerDir(ctx, CROSS86) ?: if (forceLatest) layerList(ctx, CROSS86).lastOrNull()?.let { File(layerRoot(ctx, CROSS86), it) } else null
+    fun cross86Dir(ctx: Context, bc: BionicSettings, forceLatest: Boolean): File? =
+        layerDir(ctx, CROSS86, bc) ?: if (forceLatest) layerList(ctx, CROSS86).lastOrNull()?.let { File(layerRoot(ctx, CROSS86), it) } else null
 
     fun deleteLayer(ctx: Context, kind: String, name: String) {
         if (name.isNotEmpty()) File(layerRoot(ctx, kind), name).deleteTreeSafe()
@@ -300,10 +300,10 @@ object BionicImport {
      * pilihan "Bawaan" mengembalikannya. [tool] = folder DroidDeck-Bionic, [wine] = folder `files` yang dipakai.
      * Penanda ".set" berarti berkas di target ditulis oleh fungsi ini (bukan bawaan paket).
      */
-    fun applyFex(ctx: Context, tool: File, wine: File) {
+    fun applyFex(ctx: Context, tool: File, wine: File, bc: BionicSettings) {
         val base = File(tool, "files")
         val imported = wine != base
-        val fex = fexDir(ctx)
+        val fex = fexDir(ctx, bc)
         val rels = FEX_DLLS.map { "lib/wine/aarch64-windows/$it" } + FEX_SOS.map { "lib/wine/aarch64-unix/$it" }
         for (rel in rels) {
             val target = File(wine, rel)

@@ -21,7 +21,7 @@ import java.util.Locale
  * tanpa proot (tanpa biaya ptrace per syscall). Kontainer tetap menyediakan Xwayland dan compositor; Wine bionic
  * hanya memakai soketnya di folder tmp kontainer.
  *
- * Jalur grafis ([Cfg.bionicGfx], bisa ditimpa per shortcut dengan baris env TINY_BIONIC_GFX=...):
+ * Jalur grafis ([BionicSettings.gfx] milik container shortcut, bisa ditimpa per shortcut dengan baris env TINY_BIONIC_GFX=...):
  *  - [GFX_WAYLAND] (bawaan): winewayland.drv langsung ke compositor aplikasi, Vulkan lewat adapter Wayland di atas Turnip.
  *  - [GFX_ZINK]: X11 lewat Xwayland, Direct3D 8-11 lewat WineD3D (OpenGL) di Mesa Zink.
  *  - [GFX_VORTEK]: Vulkan lewat renderer Vortek yang sudah ada. Butuh klien Vortek versi bionic (lihat [vortekIcd]);
@@ -37,18 +37,41 @@ object BionicWine {
     private const val RELEASES = "https://api.github.com/repos/Droid-Deck/DroidDeck-Proton/releases?per_page=30"
     private val ASSET = Regex("^DroidDeck-Bionic-.*aarch64\\.tar\\.(gz|xz)$")
     private const val WINE_REL = "files/lib/wine/aarch64-unix/wine"
+    private const val CORE_MARK = "bionic/desktop.reg"
+
+    /**
+     * Bagian paket DroidDeck-Bionic yang TIDAK ikut dipasang (dipilih per container): Wine/Proton + DXVK/VKD3D/FEX bawaan
+     * (files/lib, files/bin), driver Vulkan (files/lib/libvulkan_freedreno*), prefix templat (files/default_pfx), dan data
+     * Wine (files/share/wine). Pola dipakai `tar --exclude`; hasilnya diperiksa dan dibersihkan lagi setelah ekstrak.
+     */
+    private val CORE_EXCLUDE = listOf("files/lib", "files/bin", "files/default_pfx", "files/share/wine")
 
     fun root(ctx: Context) = File(ctx.filesDir, "bionic")
 
-    /** Folder paket terpasang (yang terbaru bila ada beberapa), atau null. */
+    /**
+     * Folder core terpasang (yang terbaru bila ada beberapa), atau null. Core = runtime, adapter Vulkan, preload, skrip dan
+     * desktop.reg dari paket DroidDeck-Bionic, TANPA Proton, driver, prefix, DXVK/VKD3D: itu dipilih per container.
+     * Paket lengkap hasil pemasangan lama (dengan Wine di dalamnya) tetap dikenali.
+     */
     fun toolDir(ctx: Context): File? =
-        root(ctx).listFiles { f -> f.isDirectory && f.name.startsWith("DroidDeck-Bionic") && File(f, WINE_REL).isFile }
+        root(ctx).listFiles { f -> f.isDirectory && f.name.startsWith("DroidDeck-Bionic") && File(f, CORE_MARK).isFile }
             ?.maxByOrNull { it.lastModified() }
+
+    /** true bila [tool] masih paket lengkap lama (membawa Wine, prefix templat, DXVK/VKD3D bawaan). */
+    fun hasBundledWine(tool: File) = File(tool, WINE_REL).isFile
+
+    /** Wine yang dipakai container [bc]: Proton impor, atau Wine bawaan paket lengkap lama; null = container belum punya Proton. */
+    fun wineFor(ctx: Context, bc: BionicSettings): File? =
+        BionicImport.wineFiles(ctx, bc) ?: toolDir(ctx)?.takeIf { hasBundledWine(it) }?.let { File(it, "files") }
+
+    /** Core terpasang, saklar global menyala, dan container [bc] punya Wine untuk dijalankan. */
+    fun usable(ctx: Context, bc: BionicSettings) = Cfg.bionicWine && toolDir(ctx) != null && wineFor(ctx, bc) != null
 
     fun installed(ctx: Context) = toolDir(ctx) != null
 
     /** Dipakai untuk shortcut .exe: saklar menyala dan paket terpasang. */
-    fun ready(ctx: Context) = Cfg.bionicWine && installed(ctx)
+    fun ready(ctx: Context) = Cfg.bionicWine && installed(ctx) &&
+        BionicContainers.list(ctx).any { wineFor(ctx, BionicContainers.settings(ctx, it.id)) != null }
 
     /** Manifest ICD klien Vortek bionic bila ada (bionic/vortek/libvulkan_vortek.so); null bila tidak terpasang. */
     fun vortekIcd(ctx: Context): File? {
@@ -139,10 +162,11 @@ object BionicWine {
      * proot --link2symlink bila hardlink ditolak Android. Lingkungan proot sama dengan [Rootfs.runTar]. Galat kedua
      * percobaan digabung supaya penyebab sebenarnya terlihat.
      */
-    private fun extract(archive: File, dest: File, xz: Boolean) {
+    private fun extract(archive: File, dest: File, xz: Boolean, coreOnly: Boolean) {
         val data = TinyEnv.dataPath
         if (!Rootfs.bootstrapReady()) throw IOException("proot/tar/busybox belum ada di $data/bin; jalankan kontainer sekali dulu")
-        val tar = "$data/bin/tar x${if (xz) "J" else "z"} --delay-directory-restore --preserve-permissions -C ${dest.absolutePath}"
+        val excl = if (coreOnly) CORE_EXCLUDE.joinToString("") { " --exclude='*/$it'" } else ""
+        val tar = "$data/bin/tar x${if (xz) "J" else "z"} --delay-directory-restore --preserve-permissions$excl -C ${dest.absolutePath}"
         val attempts = listOf(
             "langsung" to "$tar -f ${archive.absolutePath}",
             "proot" to "$data/bin/proot --link2symlink sh -c \"$tar\" < ${archive.absolutePath}",
@@ -168,7 +192,7 @@ object BionicWine {
     }
 
     /** Mengunduh, memverifikasi sha512, dan memasang paket terbaru. Blokir: panggil dari thread latar. Mengembalikan nama paket. */
-    fun install(ctx: Context, progress: (String) -> Unit): String {
+    fun install(ctx: Context, progress: (String) -> Unit, coreOnly: Boolean = true): String {
         val asset = latestAsset()
         val sumUrl = asset.sumUrl ?: throw IOException("Rilis ${asset.tag} tanpa berkas checksum sha512; dibatalkan")
         val root = root(ctx).apply { mkdirs() }
@@ -181,11 +205,13 @@ object BionicWine {
             val expected = Regex("(?i)\\b[0-9a-f]{128}\\b").find(text(sumUrl))?.value
                 ?: throw IOException("Berkas checksum tidak berisi sha512")
             if (!sha512(archive).equals(expected, ignoreCase = true)) throw IOException("Checksum tidak cocok; unduhan dibuang")
-            progress("Mengekstrak (beberapa menit)")
+            progress(if (coreOnly) "Mengekstrak core (beberapa menit)" else "Mengekstrak (beberapa menit)")
             staging.deleteTreeSafe(); staging.mkdirs()
-            extract(archive, staging, asset.name.endsWith(".xz"))
-            val top = staging.listFiles()?.singleOrNull { it.isDirectory && File(it, WINE_REL).isFile }
-                ?: throw IOException("Isi paket tidak dikenali (tidak ada $WINE_REL)")
+            extract(archive, staging, asset.name.endsWith(".xz"), coreOnly)
+            val top = staging.listFiles()?.singleOrNull { it.isDirectory && File(it, CORE_MARK).isFile }
+                ?: throw IOException("Isi paket tidak dikenali (tidak ada $CORE_MARK)")
+            // jaring pengaman bila tar tidak menghormati --exclude: buang sisanya
+            if (coreOnly) CORE_EXCLUDE.forEach { File(top, it).deleteTreeSafe() }
             root.listFiles()?.filter { it.isDirectory && it.name.startsWith("DroidDeck-Bionic") }?.forEach { it.deleteTreeSafe() }
             if (!top.renameTo(File(root, top.name))) throw IOException("Gagal memindahkan paket ke ${root.path}")
             File(root, top.name).setLastModified(System.currentTimeMillis())
@@ -197,7 +223,7 @@ object BionicWine {
         }
     }
 
-    /** Menghapus paket dan prefix (data game di prefix ikut hilang). */
+    /** Menghapus core dan semua prefix container (data game di prefix ikut hilang); Proton/DXVK impor dan daftar container tetap. */
     fun remove(ctx: Context) {
         killAll(ctx)
         root(ctx).listFiles()?.filter { it.name.startsWith("DroidDeck-Bionic") }?.forEach { it.deleteTreeSafe() }
@@ -263,10 +289,10 @@ object BionicWine {
         }
 
     /** Cross86 untuk sesi ini, atau null = pakai FEX. Lihat komentar di tempat pemanggilan. */
-    private fun pickCross86(ctx: Context, shortcutEnv: String): File? {
+    private fun pickCross86(ctx: Context, bc: BionicSettings, shortcutEnv: String): File? {
         val want = envPairs(shortcutEnv).lastOrNull { it.first == "TINY_BIONIC_EMULATOR" }?.second?.lowercase()
         if (want == "fex") return null
-        val dir = BionicImport.cross86Dir(ctx, forceLatest = want == "cross86") ?: return null
+        val dir = BionicImport.cross86Dir(ctx, bc, forceLatest = want == "cross86") ?: return null
         if (BionicImport.emulatorLse(dir) > 20 && !BionicImport.cpuHasLse()) {
             Log.w(TAG, "Cross86 ${dir.name} memakai instruksi LSE tetapi CPU tanpa 'atomics'; memakai FEX")
             return null
@@ -284,8 +310,8 @@ object BionicWine {
      * compositor Wayland sebagai satu-satunya layar, jadi di sesi X++, desktop XFCE, atau desktop yang menyala ([xSession])
      * dipakai zink (X11 :4). Vortek tanpa ICD bionic jatuh ke Wayland, sama dengan skrip peluncur.
      */
-    private fun effectiveGfx(ctx: Context, env: String, xSession: Boolean): String {
-        var g = envPairs(env).lastOrNull { it.first == "TINY_BIONIC_GFX" }?.second ?: Cfg.bionicGfx
+    private fun effectiveGfx(ctx: Context, env: String, xSession: Boolean, bc: BionicSettings): String {
+        var g = envPairs(env).lastOrNull { it.first == "TINY_BIONIC_GFX" }?.second ?: bc.gfx
         if (g !in GFX_ALL) g = GFX_WAYLAND
         if (g == GFX_VORTEK && vortekIcd(ctx) == null) g = GFX_WAYLAND
         if (g == GFX_WAYLAND && xSession) g = GFX_ZINK
@@ -298,13 +324,15 @@ object BionicWine {
      * menutupi jendela Wine; layar hanya hitam. Dipakai Launcher untuk membuat sesi tanpa Xwayland.
      */
     fun usesDirectWayland(ctx: Context, appId: String?, xpp: Boolean, deskMode: Boolean): Boolean {
-        if (appId == null || !Cfg.bionicWine || toolDir(ctx) == null) return false
+        if (appId == null) return false
+        val bc = BionicContainers.forApp(ctx, appId)
+        if (!usable(ctx, bc)) return false
         val app = DesktopApps.find(appId) ?: return false
         val s = ShortcutPrefs.get(appId)
         val w = words(ShortcutRunner.effectiveCommand(app, s))
         if (w.size < 2 || w[0].substringAfterLast('/') !in WINE_BINS) return false
         val xSession = xpp || deskMode || Launcher.guiStarted
-        return effectiveGfx(ctx, ShortcutRunner.effectiveEnv(app, s), xSession) == GFX_WAYLAND
+        return effectiveGfx(ctx, ShortcutRunner.effectiveEnv(app, s), xSession, bc) == GFX_WAYLAND
     }
 
     /**
@@ -313,15 +341,17 @@ object BionicWine {
      * compositor dipasang ke layar (jalur X++ / Termux:X11 sudah keluar lebih awal, jadi tidak perlu diperiksa di sini).
      */
     fun waylandZeroCopy(ctx: Context, appId: String?): Boolean {
-        if (appId == null || !Cfg.bionicWine || toolDir(ctx) == null) return false
+        if (appId == null) return false
+        val bc = BionicContainers.forApp(ctx, appId)
+        if (!usable(ctx, bc)) return false
         val app = DesktopApps.find(appId) ?: return false
         val s = ShortcutPrefs.get(appId)
         val w = words(ShortcutRunner.effectiveCommand(app, s))
         if (w.size < 2 || w[0].substringAfterLast('/') !in WINE_BINS) return false
         val env = ShortcutRunner.effectiveEnv(app, s)
-        if (effectiveGfx(ctx, env, Launcher.guiStarted || Launcher.appSessionDesktop) != GFX_WAYLAND) return false
+        if (effectiveGfx(ctx, env, Launcher.guiStarted || Launcher.appSessionDesktop, bc) != GFX_WAYLAND) return false
         val opt = envPairs(env).lastOrNull { it.first == "TINY_BIONIC_ZEROCOPY" }?.second
-        return if (opt != null) opt != "0" else Cfg.bionicWaylandZeroCopy
+        return if (opt != null) opt != "0" else bc.waylandZeroCopy
     }
 
     /**
@@ -330,7 +360,7 @@ object BionicWine {
      * di setiap peluncuran karena compositor hidup lebih lama dari sesi.
      */
     fun waylandSyncPresent(appId: String?): Boolean {
-        val base = Cfg.bionicWaylandSyncPresent
+        val base = BionicContainers.forApp(TinyEnv.app, appId).waylandSyncPresent
         val app = appId?.let { DesktopApps.find(it) } ?: return base
         val opt = envPairs(ShortcutRunner.effectiveEnv(app, ShortcutPrefs.get(appId))).lastOrNull { it.first == "TINY_BIONIC_SYNCPRESENT" }?.second
         return if (opt != null) opt != "0" else base
@@ -343,30 +373,32 @@ object BionicWine {
      * compositor ke normal). Pengaturan [Cfg.bionicHideShell], ditimpa env shortcut `TINY_BIONIC_HIDESHELL=0/1`.
      */
     fun waylandHideShell(ctx: Context, appId: String?): Boolean {
-        if (appId == null || !Cfg.bionicWine || toolDir(ctx) == null) return false
+        if (appId == null) return false
+        val bc = BionicContainers.forApp(ctx, appId)
+        if (!usable(ctx, bc)) return false
         val app = DesktopApps.find(appId) ?: return false
         val s = ShortcutPrefs.get(appId)
         val w = words(ShortcutRunner.effectiveCommand(app, s))
         if (w.size < 2 || w[0].substringAfterLast('/') !in WINE_BINS) return false
         val env = ShortcutRunner.effectiveEnv(app, s)
-        if (effectiveGfx(ctx, env, Launcher.guiStarted || Launcher.appSessionDesktop) != GFX_WAYLAND) return false
+        if (effectiveGfx(ctx, env, Launcher.guiStarted || Launcher.appSessionDesktop, bc) != GFX_WAYLAND) return false
         val opt = envPairs(env).lastOrNull { it.first == "TINY_BIONIC_HIDESHELL" }?.second
-        return if (opt != null) opt != "0" else Cfg.bionicHideShell
+        return if (opt != null) opt != "0" else bc.hideShell
     }
 
     /** Env DXVK dari pengaturan (seperti DXVKConfigDialog.setEnvVars Winlator-Ludashi): batas FPS, maxFrameLatency, async. */
-    private fun dxvkEnv(): List<Pair<String, String>> {
+    private fun dxvkEnv(bc: BionicSettings): List<Pair<String, String>> {
         val out = ArrayList<Pair<String, String>>()
         val conf = ArrayList<String>()
-        val fps = Cfg.bionicDxvkFps
+        val fps = bc.dxvkFps
         if (fps > 0) {
             out += "DXVK_FRAME_RATE" to fps.toString()
             conf += "dxgi.maxFrameRate = $fps"
             conf += "d3d9.maxFrameRate = $fps"
         }
-        if (Cfg.bionicDxvkLatency1) conf += "dxgi.maxFrameLatency = 1"
-        if (Cfg.bionicDxvkAsync) out += "DXVK_ASYNC" to "1"
-        if (Cfg.bionicDxvkAsyncCache) out += "DXVK_GPLASYNCCACHE" to "1"
+        if (bc.dxvkLatency1) conf += "dxgi.maxFrameLatency = 1"
+        if (bc.dxvkAsync) out += "DXVK_ASYNC" to "1"
+        if (bc.dxvkAsyncCache) out += "DXVK_GPLASYNCCACHE" to "1"
         if (conf.isNotEmpty()) out += "DXVK_CONFIG" to conf.joinToString("; ")
         return out
     }
@@ -377,6 +409,13 @@ object BionicWine {
      */
     fun hostScript(ctx: Context, appId: String, xpp: Boolean): String? {
         val tool = toolDir(ctx)?.takeIf { Cfg.bionicWine } ?: return null
+        val bc = BionicContainers.forApp(ctx, appId)
+        // container tanpa Proton (dan tanpa paket lengkap lama): bukan jalur bionic, shortcut memakai Wine di kontainer
+        val wineDir = wineFor(ctx, bc)
+        if (wineDir == null) {
+            Log.w(TAG, "container ${bc.id} belum punya Proton; pilih Proton di tab Containers")
+            return null
+        }
         val app = DesktopApps.find(appId) ?: return null
         val s = ShortcutPrefs.get(appId)
         var cmd = ShortcutRunner.effectiveCommand(app, s)
@@ -407,22 +446,22 @@ object BionicWine {
         if (!script.isFile || script.readText() != body) script.writeText(body)
         script.setReadable(true, false)
 
-        val gfx = effectiveGfx(ctx, ShortcutRunner.effectiveEnv(app, s), xpp || Launcher.guiStarted || Launcher.appSessionDesktop)
+        val gfx = effectiveGfx(ctx, ShortcutRunner.effectiveEnv(app, s), xpp || Launcher.guiStarted || Launcher.appSessionDesktop, bc)
         val env = ArrayList<Pair<String, String>>()
         env += "TINY_BIONIC_TOOL" to tool.absolutePath
-        val imported = BionicImport.wineFiles(ctx)
-        val compat = if (imported != null) Cfg.bionicWineImport else "default"
-        env += "TINY_BIONIC_COMPAT" to File(root(ctx), "compat/$compat").absolutePath
+        val imported = BionicImport.wineFiles(ctx, bc)
+        env += "TINY_BIONIC_COMPAT" to BionicContainers.compatDir(ctx, bc).absolutePath
+        env += "TINY_BIONIC_CONTAINER" to bc.id
         if (imported != null) {
             env += "TINY_BIONIC_WINE_DIR" to imported.absolutePath
-            env += "TINY_BIONIC_WINE_NAME" to Cfg.bionicWineImport
+            env += "TINY_BIONIC_WINE_NAME" to bc.wineImport
         }
-        BionicImport.layerDir(ctx, BionicImport.DXVK)?.let { env += "TINY_BIONIC_DXVK_DIR" to it.absolutePath }
-        BionicImport.layerDir(ctx, BionicImport.VKD3D)?.let { env += "TINY_BIONIC_VKD3D_DIR" to it.absolutePath }
+        BionicImport.layerDir(ctx, BionicImport.DXVK, bc)?.let { env += "TINY_BIONIC_DXVK_DIR" to it.absolutePath }
+        BionicImport.layerDir(ctx, BionicImport.VKD3D, bc)?.let { env += "TINY_BIONIC_VKD3D_DIR" to it.absolutePath }
         // Emulator x86: FEX ATAU Cross86 (bergantian seperti Winlator, tidak pernah keduanya). Cross86 dipakai bila dipilih di
         // pengaturan (atau env shortcut TINY_BIONIC_EMULATOR=cross86), paketnya lengkap, dan CPU sanggup; selain itu FEX.
         // TINY_BIONIC_EMULATOR=fex di env shortcut memaksa FEX walau Cross86 dipilih global.
-        val emuDir = pickCross86(ctx, ShortcutRunner.effectiveEnv(app, s))
+        val emuDir = pickCross86(ctx, bc, ShortcutRunner.effectiveEnv(app, s))
         if (emuDir != null) {
             val (amd64, x86) = BionicImport.emulatorNames(emuDir)
             env += "TINY_BIONIC_EMULATOR" to "cross86"
@@ -431,7 +470,7 @@ object BionicWine {
             env += "TINY_BIONIC_EMU_X86" to x86
         } else {
             env += "TINY_BIONIC_EMULATOR" to "fex"
-            runCatching { BionicImport.applyFex(ctx, tool, imported ?: File(tool, "files")) }
+            runCatching { BionicImport.applyFex(ctx, tool, wineDir, bc) }
                 .onFailure { Log.w(TAG, "FEX impor", it) }
         }
         // Lapisan VK_LAYER_TINY_features (CMake: libVkLayer_tiny_features.so di nativeLibraryDir); dipasang skrip bila bukan Vortek
@@ -443,19 +482,19 @@ object BionicWine {
         logPath()?.let { env += "TINY_BIONIC_LOG" to it }
         env += "TINY_BIONIC_GFX" to gfx
         // env shortcut ditambahkan sesudah ini, jadi TINY_BIONIC_FORCESYNC=0/1 di shortcut menimpa pengaturan global
-        if (gfx == GFX_WAYLAND) env += "TINY_BIONIC_FORCESYNC" to if (Cfg.bionicWaylandForceSync) "1" else "0"
+        if (gfx == GFX_WAYLAND) env += "TINY_BIONIC_FORCESYNC" to if (bc.waylandForceSync) "1" else "0"
         // adapter Vulkan Wayland dari Winlator-Ludashi (KGSL poll, forcesync) menggantikan adapter paket DroidDeck
         if (gfx == GFX_WAYLAND) {
             runCatching { WaylandWrapper.icd(ctx) }.onFailure { Log.w(TAG, "wrapper Wayland", it) }.getOrNull()
                 ?.let { env += "TINY_BIONIC_WLWRAPPER_ICD" to it.absolutePath }
         }
-        env += dxvkEnv() // sebelum env shortcut: DXVK_FRAME_RATE / DXVK_CONFIG di shortcut menimpa
+        env += dxvkEnv(bc) // sebelum env shortcut: DXVK_FRAME_RATE / DXVK_CONFIG di shortcut menimpa
         env += "TINY_BIONIC_AUDIO" to Cfg.defaultAudioPort.toString()
         env += "TINY_BIONIC_DISPLAY" to ":4"
         if (work.isNotEmpty()) env += "TINY_BIONIC_WORKDIR" to work
         runCatching {
             val loader = TurnipLoader(ctx)
-            loader.install(Cfg.bionicTurnip.ifEmpty { ShortcutPrefs.androidDriver(appId) })?.let { id ->
+            loader.install(bc.turnip.ifEmpty { ShortcutPrefs.androidDriver(appId) })?.let { id ->
                 env += "TINY_BIONIC_DRV" to loader.driverPath(id)
                 loader.libraryName(id)?.let { env += "TINY_BIONIC_DRVLIB" to it }
             }
@@ -474,7 +513,7 @@ object BionicWine {
             if (i > 0) env += kv.substring(0, i) to kv.substring(i + 1)
         }
         // preset FEX dari setelan bionic (kosong = bawaan skrip); env shortcut di bawah tetap menimpanya
-        if (emuDir == null) env += BionicFex.env() // preset FEX_* hanya berlaku bila FEX yang dipakai
+        if (emuDir == null) env += BionicFex.env(bc) // preset FEX_* hanya berlaku bila FEX yang dipakai
         // env shortcut terakhir: menimpa bawaan di atas (mis. TINY_BIONIC_GFX=zink, FEX_*, WINEDEBUG)
         env += envPairs(ShortcutRunner.effectiveEnv(app, s))
 

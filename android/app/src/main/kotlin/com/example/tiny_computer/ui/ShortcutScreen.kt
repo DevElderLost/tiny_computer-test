@@ -19,6 +19,7 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.role
 import androidx.compose.ui.semantics.semantics
+import com.example.tiny_computer.core.BionicContainers
 import com.example.tiny_computer.core.TinyPrefs
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
@@ -812,6 +813,16 @@ private fun AppSettingsDialog(app: DesktopApps.App, onRemoved: () -> Unit, onSho
                                                 }
                                             }
                                         }
+                                    }
+
+                                    // ---- Container Wine bionic (Proton + prefix) untuk program .exe
+                                    DeckGroup("Container Wine bionic", help = "Berlaku untuk shortcut .exe yang jalan lewat Wine bionic. Kelola container di tab Containers.") {
+                                        val containers = remember { BionicContainers.list(ctx) }
+                                        DeckChoiceRow(
+                                            "Container", null,
+                                            containers.map { it.id to it.name },
+                                            if (containers.any { it.id == s.bionicContainer }) s.bionicContainer else BionicContainers.DEFAULT,
+                                        ) { update(s.copy(bionicContainer = it)) }
                                     }
 
                                     // ---- Driver tampilan compositor + HDR (dipilih saat compositor dinyalakan)

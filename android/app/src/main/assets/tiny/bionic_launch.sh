@@ -260,6 +260,11 @@ else
   wineserver_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$WBIN/wineserver" "$@"; }
   echo "wine impor: $WD ($WINE_BIN) bin=$WBIN lib=$WLIB share=$WSHARE"
 fi
+echo "container: ${TINY_BIONIC_CONTAINER:-default}"
+# Core tanpa Wine bawaan: emulator x86 datang dari paket Proton, FEX impor, atau Cross86
+if [ ! -f "$WLIB/wine/aarch64-windows/libarm64ecfex.dll" ] && [ -z "${TINY_BIONIC_X86EMU_DIR:-}" ]; then
+  echo "PERINGATAN: container ini tidak punya emulator x86 (FEX atau Cross86); program x86 tidak bisa jalan. Impor FEX/Cross86 di setelan container."
+fi
 
 # ---------------------------------------------------------------- prefix
 is_builtin() { head -c 128 "$1" 2>/dev/null | grep -q "Wine builtin DLL"; }
@@ -346,7 +351,16 @@ prepare_prefix() {
     echo "prefix baru dari template layer"
     mkdir -p "$P" && T=$WD/default_pfx
     [ -f "$T/system.reg" ] || T=$F/default_pfx
-    cp -a "$T/." "$P/"
+    if [ -f "$T/system.reg" ]; then
+      cp -a "$T/." "$P/"
+    else
+      # core tanpa templat prefix dan Proton tanpa prefixPack: biarkan Wine membuat prefix sendiri (lebih lama)
+      echo "prefix baru: tanpa templat, dibuat oleh wineboot"
+      wine_ wineboot -u
+      n=0
+      while [ $n -lt 180 ] && programs_left; do sleep 1; n=$((n + 1)); done
+      stop_wine
+    fi
   fi
   W=$P/drive_c/windows
   mkdir -p "$W/system32" "$W/syswow64" "$P/dosdevices"

@@ -51,6 +51,7 @@ import androidx.compose.material.icons.filled.Apps
 import androidx.compose.material.icons.filled.Computer
 import androidx.compose.material.icons.filled.FileDownload
 import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.filled.Storage
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Terminal
 import androidx.compose.material3.AlertDialog
@@ -120,6 +121,7 @@ private object HomeTab {
     const val START = 0
     const val SCRIPTS = 1
     const val SHORTCUT = 2
+    const val CONTAINERS = 3
 }
 
 /**
@@ -438,6 +440,7 @@ private fun HomeScreen(
             RailTab(HomeTab.START, stringResource(R.string.tc_home_start), Icons.Filled.Computer),
             RailTab(HomeTab.SCRIPTS, stringResource(R.string.tc_cs_group), Icons.Filled.Terminal),
             RailTab(HomeTab.SHORTCUT, stringResource(R.string.tc_nav_shortcut), Icons.Filled.Apps, bare = true),
+            RailTab(HomeTab.CONTAINERS, stringResource(R.string.tc_nav_containers), Icons.Filled.Storage, bare = true),
         )
         LandscapeTabPane(
             stringResource(R.string.tc_ui_app_title), rail, tab, onHomeTab,
@@ -445,6 +448,8 @@ private fun HomeScreen(
         ) {
             if (tab == HomeTab.SHORTCUT) {
                 ShortcutScreen(onLaunchApp, onShowTerminal)
+            } else if (tab == HomeTab.CONTAINERS) {
+                ContainersScreen()
             } else if (tab == HomeTab.START) {
                 // panel kanan hanya selebar layar dikurangi dua rel: dua kolom baru dipakai bila benar-benar lebar
                 androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -467,12 +472,14 @@ private fun HomeScreen(
     val chips = listOf(
         RailTab(HomeTab.START, stringResource(R.string.tc_nav_home), Icons.Filled.Computer),
         RailTab(HomeTab.SHORTCUT, stringResource(R.string.tc_nav_shortcut), Icons.Filled.Apps),
+        RailTab(HomeTab.CONTAINERS, stringResource(R.string.tc_nav_containers), Icons.Filled.Storage),
     )
     val chipSelected = if (tab == HomeTab.SCRIPTS) HomeTab.START else tab
     Column(Modifier.fillMaxSize()) {
         HomeTabChips(chips, chipSelected, onHomeTab)
         when (chipSelected) {
             HomeTab.SHORTCUT -> ShortcutScreen(onLaunchApp, onShowTerminal)
+            HomeTab.CONTAINERS -> ContainersScreen()
             else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
                 ScreenTitle(stringResource(R.string.tc_ui_app_title), subtitle)
                 StartupNotice(); mainCard(); CustomScriptsGroup(onShowTerminal); session(); note()

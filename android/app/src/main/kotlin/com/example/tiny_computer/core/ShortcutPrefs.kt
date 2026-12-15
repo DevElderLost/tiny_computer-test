@@ -113,6 +113,8 @@ object ShortcutPrefs {
         val zinkVersion: String = "",
         /** Versi paket Freedreno OpenGL: kosong = ikut Settings | id. */
         val freedrenoVersion: String = "",
+        /** Container Wine bionic untuk shortcut .exe ini: kosong = container Default. Lihat [BionicContainers]. */
+        val bionicContainer: String = "",
         val hidden: Boolean = false,
     )
 
@@ -148,6 +150,7 @@ object ShortcutPrefs {
                 vulkanRenderer = o.optString("vulkanRenderer", DEFAULT), linuxDriver = o.optString("linuxDriver"),
                 glRenderer = o.optString("glRenderer", DEFAULT), zinkCustom = o.optString("zinkCustom", DEFAULT),
                 zinkVersion = o.optString("zinkVersion"), freedrenoVersion = o.optString("freedrenoVersion"),
+                bionicContainer = o.optString("bionicContainer"),
                 hidden = o.optBoolean("hidden", false),
             )
         }.getOrDefault(Settings())
@@ -168,7 +171,7 @@ object ShortcutPrefs {
                 .put("upscaler", s.upscaler).put("hidpiOpt", s.hidpiOpt).put("turnipOpt", s.turnipOpt).put("dri3", s.dri3)
                 .put("waylandWsiSw", s.waylandWsiSw)
                 .put("preferAlsa", s.preferAlsa).put("audioBuffer", s.audioBuffer)
-                .put("hdr", s.hdr).put("androidDriver", s.androidDriver).put("vulkanRenderer", s.vulkanRenderer)
+                .put("hdr", s.hdr).put("androidDriver", s.androidDriver).put("bionicContainer", s.bionicContainer).put("vulkanRenderer", s.vulkanRenderer)
                 .put("linuxDriver", s.linuxDriver).put("glRenderer", s.glRenderer).put("zinkCustom", s.zinkCustom)
                 .put("zinkVersion", s.zinkVersion).put("freedrenoVersion", s.freedrenoVersion)
                 .put("hidden", s.hidden)

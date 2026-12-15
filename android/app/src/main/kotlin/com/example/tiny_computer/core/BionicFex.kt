@@ -32,10 +32,10 @@ object BionicFex {
         "custom" to "Kustom",
     )
 
-    fun custom(): Opts = parse(Cfg.bionicFexCustom) ?: DEFAULT
+    fun custom(bc: BionicSettings): Opts = parse(bc.fexCustom) ?: DEFAULT
 
-    fun saveCustom(o: Opts) {
-        Cfg.bionicFexCustom = "tso=${b(o.tso)},vtso=${b(o.vectorTso)},mtso=${b(o.memcpyTso)},hb=${b(o.halfBarrier)}," +
+    fun saveCustom(bc: BionicSettings, o: Opts) {
+        bc.fexCustom = "tso=${b(o.tso)},vtso=${b(o.vectorTso)},mtso=${b(o.memcpyTso)},hb=${b(o.halfBarrier)}," +
             "x87=${b(o.x87Reduced)},mb=${b(o.multiblock)},max=${o.maxInst}"
     }
 
@@ -53,10 +53,10 @@ object BionicFex {
     }
 
     /** Env FEX_* untuk preset terpilih; kosong bila memakai bawaan DroidDeck. */
-    fun env(): List<Pair<String, String>> {
-        val o = when (val p = Cfg.bionicFexPreset) {
+    fun env(bc: BionicSettings): List<Pair<String, String>> {
+        val o = when (val p = bc.fexPreset) {
             "" -> return emptyList()
-            "custom" -> custom()
+            "custom" -> custom(bc)
             else -> PRESETS[p] ?: return emptyList()
         }
         return listOf(

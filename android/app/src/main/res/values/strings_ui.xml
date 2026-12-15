@@ -406,6 +406,7 @@
     <string name="tc_ctrl_title_hint">How the touch controls look and behave in the desktop session</string>
     <!-- Menu Shortcut -->
     <string name="tc_nav_shortcut">Shortcut</string>
+    <string name="tc_nav_containers">Containers</string>
     <string name="tc_sc_hint">Apps installed in the Linux system. Tap to run, long-press for per-app settings.</string>
     <string name="tc_sc_count">%1$d apps · tap to run, long-press for settings</string>
     <string name="tc_sc_not_ready">Apps appear here after the system has finished installing and you have opened the desktop at least once. Go to the Desktop tab and tap Open desktop first.</string>
