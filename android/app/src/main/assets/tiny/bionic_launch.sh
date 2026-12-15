@@ -172,8 +172,20 @@ case "$GFX" in
       WL_SO=${TINY_BIONIC_WLWRAPPER_ICD%/*}/usr/lib/wayland-wrapper/libvulkan_wrapper.so
       WL_AHB=TIDAK; grep -q banner_ahb_v1 "$WL_SO" 2>/dev/null && WL_AHB=ada
       echo "adapter Vulkan: wrapper Wayland Winlator ($WL_SO) banner_ahb_v1=$WL_AHB"
+      # winewayland.drv (Proton paket) memilih ICD-nya sendiri dari share/vulkan/icd.d/banner_wayland_turnip.json milik paket
+      # (log: "winewayland: Vulkan driver ...") dan mengabaikan VK_ICD_FILENAMES. Jadi berkas itu yang diarahkan ke wrapper
+      # Winlator; aslinya disimpan sebagai .dd-orig dan dipulihkan bila wrapper dimatikan.
+      WL_JSON=$F/share/vulkan/icd.d/banner_wayland_turnip.json
+      if [ -f "$WL_JSON" ]; then
+        [ -f "$WL_JSON.dd-orig" ] || cp "$WL_JSON" "$WL_JSON.dd-orig"
+        cp "$TINY_BIONIC_WLWRAPPER_ICD" "$WL_JSON" && echo "winewayland ICD: $WL_JSON -> wrapper Winlator"
+      else
+        echo "PERINGATAN: $WL_JSON tidak ada; winewayland mungkin tetap memakai adapter paket"
+      fi
     else
       echo "adapter Vulkan: adapter paket DroidDeck ($PACK/adapter) (wrapper Winlator tidak tersedia atau dimatikan)"
+      WL_JSON=$F/share/vulkan/icd.d/banner_wayland_turnip.json
+      [ -f "$WL_JSON.dd-orig" ] && cp "$WL_JSON.dd-orig" "$WL_JSON" && echo "winewayland ICD: dipulihkan ke adapter paket"
     fi
     # Kernel tanpa ioctl sinkron dma-buf: compositor tidak tahu kapan GPU selesai menggambar, frame bisa tampil setengah jadi.
     # forcesync membuat WSI menunggu frame selesai sebelum diserahkan (seperti "Sync Frame" Winlator, di sesi Wayland native
