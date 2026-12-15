@@ -321,7 +321,15 @@ object BionicWine {
         val gfx = effectiveGfx(ctx, ShortcutRunner.effectiveEnv(app, s), xpp || Launcher.guiStarted || Launcher.appSessionDesktop)
         val env = ArrayList<Pair<String, String>>()
         env += "TINY_BIONIC_TOOL" to tool.absolutePath
-        env += "TINY_BIONIC_COMPAT" to File(root(ctx), "compat/default").absolutePath
+        val imported = BionicImport.wineFiles(ctx)
+        val compat = if (imported != null) Cfg.bionicWineImport else "default"
+        env += "TINY_BIONIC_COMPAT" to File(root(ctx), "compat/$compat").absolutePath
+        if (imported != null) {
+            env += "TINY_BIONIC_WINE_DIR" to imported.absolutePath
+            env += "TINY_BIONIC_WINE_NAME" to Cfg.bionicWineImport
+        }
+        runCatching { BionicImport.applyFex(ctx, tool, imported ?: File(tool, "files")) }
+            .onFailure { Log.w(TAG, "FEX impor", it) }
         env += "TINY_BIONIC_RUNTIME" to TinyEnv.runtimeDir().absolutePath
         env += "TINY_BIONIC_EXE" to exe
         if (desktop.isNotEmpty()) env += "TINY_BIONIC_DESKTOP" to desktop
@@ -362,12 +370,12 @@ object BionicWine {
 
     /** Mematikan semua proses Wine bionic prefix kita (wineserver melepas diri dari pohon proses peluncur). */
     fun killAll(ctx: Context = TinyEnv.app) {
-        val mark = "WINEPREFIX=${File(root(ctx), "compat/default/pfx").absolutePath}"
+        val mark = "WINEPREFIX=${File(root(ctx), "compat").absolutePath}/"
         val me = android.os.Process.myPid()
         File("/proc").listFiles()?.forEach { d ->
             val pid = d.name.toIntOrNull() ?: return@forEach
             if (pid == me) return@forEach
-            val hit = runCatching { File(d, "environ").readBytes().toString(Charsets.ISO_8859_1).split('\u0000').contains(mark) }.getOrDefault(false)
+            val hit = runCatching { File(d, "environ").readBytes().toString(Charsets.ISO_8859_1).split('\u0000').any { it.startsWith(mark) } }.getOrDefault(false)
             if (hit) runCatching { android.system.Os.kill(pid, android.system.OsConstants.SIGKILL) }
         }
     }

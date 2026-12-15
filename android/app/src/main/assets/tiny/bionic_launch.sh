@@ -23,8 +23,11 @@ EXE=${TINY_BIONIC_EXE:?TINY_BIONIC_EXE kosong}
 GFX=${TINY_BIONIC_GFX:-wayland}
 F=$TOOL/files
 PACK=$F/runtime
+# Proton .wcp impor menimpa Wine bawaan; runtime (adapter, preload, pustaka) tetap milik paket DroidDeck
+WD=${TINY_BIONIC_WINE_DIR:-$F}
 LINKER=/system/bin/linker64
 VERSION=$(awk '{print $2}' "$TOOL/version" 2>/dev/null)
+[ "$WD" = "$F" ] || VERSION="$VERSION+${TINY_BIONIC_WINE_NAME:-import}"
 
 mkdir -p "$COMPAT"
 LOG=${TINY_BIONIC_LOG:-$COMPAT/tiny-bionic.log}
@@ -75,7 +78,7 @@ export FEX_TSOENABLED=${FEX_TSOENABLED:-1} FEX_VECTORTSOENABLED=${FEX_VECTORTSOE
   FEX_MAXINST=${FEX_MAXINST:-500} FEX_DISKCACHE=${FEX_DISKCACHE:-1}
 
 echo "fex $(env | grep '^FEX_' | sort | tr '\n' ' ')"
-echo "fex build: $(grep -a -o -m1 'FEX-[0-9][0-9.]*[0-9A-Za-z.+-]*' "$F/lib/wine/aarch64-windows/libarm64ecfex.dll" 2>/dev/null | head -1)"
+echo "fex build: $(grep -a -o -m1 'FEX-[0-9][0-9.]*[0-9A-Za-z.+-]*' "$WD/lib/wine/aarch64-windows/libarm64ecfex.dll" 2>/dev/null | head -1)"
 
 # ---------------------------------------------------------------- grafis
 # Vulkan: driver Turnip Android (adrenotools) lewat adapter Wayland bionic-vulkan-wrapper milik paket.
@@ -113,7 +116,7 @@ case "$GFX" in
     unset DISPLAY
     export WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-wayland-0}
     OVR="$OVR;winex11.drv=d"
-    LIBS=$F/lib:$PACK/lib:/system/lib64
+    LIBS=$WD/lib:$PACK/lib:/system/lib64
     echo "tampilan: Wayland langsung ($RTD/$WAYLAND_DISPLAY)"
     if [ -S "$RTD/$WAYLAND_DISPLAY" ]; then echo "soket Wayland: ada"; else echo "PERINGATAN: soket Wayland $RTD/$WAYLAND_DISPLAY TIDAK ADA (compositor belum jalan?)"; fi
     ;;
@@ -123,14 +126,14 @@ case "$GFX" in
     export DISPLAY=${TINY_BIONIC_DISPLAY:-:4}
     export WINE_USE_EGL=1 WINE_X11FORCEGLX=1
     OVR="d3d8,d3d9,d3d10core,d3d11,dxgi=b;d3d12,d3d12core=n,b;winewayland.drv=d"
-    LIBS=$PACK/egl:$F/lib:$PACK/lib:/system/lib64
+    LIBS=$PACK/egl:$WD/lib:$PACK/lib:/system/lib64
     echo "tampilan: X11 $DISPLAY + WineD3D/Zink"
     ;;
   vortek)
     unset WAYLAND_DISPLAY
     export DISPLAY=${TINY_BIONIC_DISPLAY:-:4}
     OVR="$OVR;winewayland.drv=d"
-    LIBS=$PACK/egl:$F/lib:$PACK/lib:/system/lib64
+    LIBS=$PACK/egl:$WD/lib:$PACK/lib:/system/lib64
     echo "tampilan: X11 $DISPLAY + Vortek"
     ;;
   *) echo "TINY_BIONIC_GFX tidak dikenal: $GFX"; exit 2 ;;
@@ -138,15 +141,27 @@ esac
 export WINEDLLOVERRIDES="${WINEDLLOVERRIDES:+$WINEDLLOVERRIDES;}$OVR"
 
 PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$PACK/preload/libfakeinput.so
-wine_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$LINKER" "$F/lib/wine/aarch64-unix/wine" "$@"; }
-wineserver_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$LINKER" "$F/bin/wineserver" "$@"; }
+if [ "$WD" = "$F" ]; then
+  wine_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$LINKER" "$WD/lib/wine/aarch64-unix/wine" "$@"; }
+  wineserver_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$LINKER" "$WD/bin/wineserver" "$@"; }
+else
+  # Proton impor dijalankan langsung (targetSdk 28): lewat linker64, /proc/self/exe jadi linker sehingga loader Wine
+  # tidak menemukan folder instalasinya. libexecshim (khusus layer DroidDeck) tidak dipakai.
+  PRELOAD=$PACK/preload/libnotag.so:$PACK/preload/libfakeinput.so
+  WINE_BIN=$WD/lib/wine/aarch64-unix/wine
+  [ -f "$WINE_BIN" ] || WINE_BIN=$WD/bin/wine
+  export WINELOADER=$WINE_BIN WINESERVER=$WD/bin/wineserver
+  wine_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$WINE_BIN" "$@"; }
+  wineserver_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$WD/bin/wineserver" "$@"; }
+  echo "wine impor: $WD ($WINE_BIN)"
+fi
 
 # ---------------------------------------------------------------- prefix
 is_builtin() { head -c 128 "$1" 2>/dev/null | grep -q "Wine builtin DLL"; }
 # Nama yang dihapus wine.inf dari system32/syswow64 (bagian FakeDlls): di Windows asli hanya ada di winsxs/.NET.
 inf_drops() {
   awk -v s="[$1]" '/^\[/ { h = $0; sub(/[ \t\r]+$/, "", h); on = (h == s); next }
-    on && /^11,,[^,]+,-[ \t\r]*$/ { split($0, a, ","); print a[3] }' "$F/share/wine/wine.inf" 2>/dev/null
+    on && /^11,,[^,]+,-[ \t\r]*$/ { split($0, a, ","); print a[3] }' "$WD/share/wine/wine.inf" 2>/dev/null
 }
 dropped() { # nama pola
   set -f
@@ -223,18 +238,22 @@ prepare_prefix() {
   if [ -f "$P/.tiny-bionic" ] && [ "$(cat "$P/.tiny-bionic")" = "$VERSION" ]; then return 0; fi
   if [ ! -f "$P/system.reg" ]; then
     echo "prefix baru dari template layer"
-    mkdir -p "$P" && cp -a "$F/default_pfx/." "$P/"
+    mkdir -p "$P" && T=$WD/default_pfx
+    [ -f "$T/system.reg" ] || T=$F/default_pfx
+    cp -a "$T/." "$P/"
   fi
   W=$P/drive_c/windows
   mkdir -p "$W/system32" "$W/syswow64" "$P/dosdevices"
   echo "menautkan builtin"
-  link_dir "$F/lib/wine/aarch64-windows" "$W/system32" "$(inf_drops FakeDlls)"
+  link_dir "$WD/lib/wine/aarch64-windows" "$W/system32" "$(inf_drops FakeDlls)"
   echo "$(date +%H:%M:%S) system32 ditautkan"
-  link_dir "$F/lib/wine/i386-windows" "$W/syswow64" "$(inf_drops FakeDllsWow64)"
+  link_dir "$WD/lib/wine/i386-windows" "$W/syswow64" "$(inf_drops FakeDllsWow64)"
   echo "$(date +%H:%M:%S) syswow64 ditautkan"
   for c in dxvk vkd3d-proton; do
-    link_dir "$F/lib/wine/$c/aarch64-windows" "$W/system32"
-    link_dir "$F/lib/wine/$c/i386-windows" "$W/syswow64"
+    C=$WD/lib/wine/$c
+    [ -d "$C" ] || C=$F/lib/wine/$c
+    link_dir "$C/aarch64-windows" "$P/drive_c/windows/system32"
+    link_dir "$C/i386-windows" "$P/drive_c/windows/syswow64"
   done
   # Profil layer ini selalu C:\users\xuser, Proton memakai steamuser: saling tautan supaya save sama
   U=$P/drive_c/users

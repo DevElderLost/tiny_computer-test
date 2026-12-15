@@ -1,5 +1,7 @@
 package com.example.tiny_computer.ui
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
@@ -7,6 +9,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
+import com.example.tiny_computer.core.BionicImport
 import com.example.tiny_computer.core.BionicWine
 import com.example.tiny_computer.core.Cfg
 import kotlinx.coroutines.Dispatchers
@@ -26,6 +29,38 @@ fun BionicGroup() {
     var error by remember { mutableStateOf<String?>(null) }
     var gfx by remember { mutableStateOf(Cfg.bionicGfx) }
     val vortekOk = remember(tool) { BionicWine.vortekIcd(ctx) != null }
+
+    var wineSel by remember { mutableStateOf(Cfg.bionicWineImport) }
+    var fexSel by remember { mutableStateOf(Cfg.bionicFexImport) }
+    var rev by remember { mutableStateOf(0) }
+    var note by remember { mutableStateOf<String?>(null) }
+    val wines = remember(rev) { BionicImport.wineList(ctx) }
+    val fexes = remember(rev) { BionicImport.fexList(ctx) }
+
+    fun import(fex: Boolean, uri: android.net.Uri) {
+        if (busy != null) return
+        error = null
+        note = null
+        busy = "mengimpor .wcp…"
+        scope.launch {
+            val r = withContext(Dispatchers.IO) {
+                runCatching {
+                    BionicWine.killAll(ctx)
+                    if (fex) BionicImport.importFex(ctx, uri) else BionicImport.importWine(ctx, uri) to 0
+                }
+            }
+            r.onSuccess { (name, lse) ->
+                if (fex) { fexSel = name; Cfg.bionicFexImport = name } else { wineSel = name; Cfg.bionicWineImport = name }
+                if (lse > 20 && !BionicImport.cpuHasLse()) {
+                    note = "Peringatan: FEX ini berisi $lse instruksi LSE, sedangkan CPU perangkat tidak mendukung LSE. Kemungkinan crash (c000001d)."
+                }
+                rev++
+            }.onFailure { error = it.message ?: it.javaClass.simpleName }
+            busy = null
+        }
+    }
+    val winePicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) import(false, u) }
+    val fexPicker = rememberLauncherForActivityResult(ActivityResultContracts.OpenDocument()) { u -> if (u != null) import(true, u) }
 
     DeckGroup(
         "Wine bionic (tanpa proot)",
@@ -66,6 +101,35 @@ fun BionicGroup() {
             if (gfx == BionicWine.GFX_VORTEK && !vortekOk) {
                 DeckNote("Klien Vortek bionic tidak ditemukan (files/bionic/vortek/libvulkan_vortek.so). Peluncuran jatuh ke jalur Wayland.")
             }
+            DeckChoiceRow(
+                "Proton", "Proton impor memakai prefix sendiri.",
+                listOf("" to "Bawaan DroidDeck") + wines.map { it to it }, wineSel,
+            ) { wineSel = it; Cfg.bionicWineImport = it }
+            DeckActionRow("Import Proton (.wcp)", "Proton arm64ec, mis. hasil build proton-wayland-test.", "Import") {
+                winePicker.launch(arrayOf("*/*"))
+            }
+            DeckChoiceRow(
+                "FEX", "Menimpa libarm64ecfex.dll dan libwow64fex.dll.",
+                listOf("" to "Bawaan") + fexes.map { it to it }, fexSel,
+            ) { fexSel = it; Cfg.bionicFexImport = it }
+            DeckActionRow("Import FEXCore (.wcp)", "CPU tanpa LSE butuh FEX build ARMv8.0.", "Import") {
+                fexPicker.launch(arrayOf("*/*"))
+            }
+            if (wineSel.isNotEmpty()) {
+                DeckActionRow("Hapus Proton terpilih", "Termasuk prefix-nya.", "Hapus") {
+                    if (busy != null) return@DeckActionRow
+                    BionicImport.delete(ctx, false, wineSel)
+                    wineSel = ""; Cfg.bionicWineImport = ""; rev++
+                }
+            }
+            if (fexSel.isNotEmpty()) {
+                DeckActionRow("Hapus FEX terpilih", "Kembali ke FEX bawaan pada peluncuran berikutnya.", "Hapus") {
+                    if (busy != null) return@DeckActionRow
+                    BionicImport.delete(ctx, true, fexSel)
+                    fexSel = ""; Cfg.bionicFexImport = ""; rev++
+                }
+            }
+            note?.let { DeckNote(it) }
             DeckActionRow("Hapus paket dan prefix", "Data game di prefix bionic ikut terhapus.", "Hapus") {
                 if (busy != null) return@DeckActionRow
                 scope.launch {

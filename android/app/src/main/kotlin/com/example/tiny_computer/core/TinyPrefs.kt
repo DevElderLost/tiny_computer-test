@@ -178,6 +178,14 @@ object Cfg {
     var bionicGfx: String
         get() = TinyPrefs.getString("bionicGfx", "wayland")
         set(v) = TinyPrefs.setString("bionicGfx", v)
+    /** Nama Proton .wcp impor untuk bionic; kosong = bawaan DroidDeck. */
+    var bionicWineImport: String
+        get() = TinyPrefs.getString("bionicWineImport", "")
+        set(v) = TinyPrefs.setString("bionicWineImport", v)
+    /** Nama FEXCore .wcp impor untuk bionic; kosong = bawaan. */
+    var bionicFexImport: String
+        get() = TinyPrefs.getString("bionicFexImport", "")
+        set(v) = TinyPrefs.setString("bionicFexImport", v)
     /** Driver Android (adrenotools) khusus renderer Vortek; kosong = driver sistem (libvulkan.so), bawaan Winlator. Terpisah dari [androidDriver] compositor. */
     var vortekDriver: String
         get() = TinyPrefs.getString("vortekDriver", "")
