@@ -262,6 +262,23 @@ object BionicWine {
             if (i > 0 && ENV_KEY.matches(t.substring(0, i))) t.substring(0, i) to t.substring(i + 1) else null
         }
 
+    /** Cross86 untuk sesi ini, atau null = pakai FEX. Lihat komentar di tempat pemanggilan. */
+    private fun pickCross86(ctx: Context, shortcutEnv: String): File? {
+        val want = envPairs(shortcutEnv).lastOrNull { it.first == "TINY_BIONIC_EMULATOR" }?.second?.lowercase()
+        if (want == "fex") return null
+        val dir = BionicImport.cross86Dir(ctx, forceLatest = want == "cross86") ?: return null
+        if (BionicImport.emulatorLse(dir) > 20 && !BionicImport.cpuHasLse()) {
+            Log.w(TAG, "Cross86 ${dir.name} memakai instruksi LSE tetapi CPU tanpa 'atomics'; memakai FEX")
+            return null
+        }
+        val (amd64, x86) = BionicImport.emulatorNames(dir)
+        if (amd64.isEmpty() || x86.isEmpty()) {
+            Log.w(TAG, "Cross86 ${dir.name} tanpa emulator.json lengkap; memakai FEX")
+            return null
+        }
+        return dir
+    }
+
     /**
      * Jalur grafis yang benar-benar dipakai: env shortcut `TINY_BIONIC_GFX` menimpa pengaturan. Jalur Wayland langsung butuh
      * compositor Wayland sebagai satu-satunya layar, jadi di sesi X++, desktop XFCE, atau desktop yang menyala ([xSession])
@@ -373,6 +390,14 @@ object BionicWine {
         var desktop = ""
         if (prog.isNotEmpty() && prog[0].startsWith("/desktop=")) { desktop = prog[0].removePrefix("/desktop="); prog = prog.drop(1) }
         if (prog.isEmpty()) return null
+        // Seperti Winlator: program .exe TIDAK dijalankan langsung oleh wine, tetapi lewat `explorer /desktop=shell,LxT`. Ukuran
+        // desktop = ukuran layar per shortcut (Setting shortcut > Screen) atau, bila kosong, ukuran Open Desktop (Pengaturan
+        // Output resolution); desktop yang menyala / sesi yang berjalan memakai ukurannya ([Launcher.sessionSize]). "/desktop=..."
+        // yang sudah ditulis di perintah shortcut menang; TINY_BIONIC_DESKTOP=0 di env shortcut menjalankan langsung tanpa explorer.
+        if (desktop.isEmpty() && prog[0].endsWith(".exe", ignoreCase = true)) {
+            val (dw, dh) = Launcher.sessionSize(ctx, appId)
+            desktop = "shell,${dw}x${dh}"
+        }
         val exe = if (prog[0].startsWith("/")) hostPath(prog[0]) else prog[0]
         val dir = s.workDir.trim().ifEmpty { app.path }
         val work = if (dir.startsWith("/")) hostPath(dir) else ""
@@ -394,21 +419,21 @@ object BionicWine {
         }
         BionicImport.layerDir(ctx, BionicImport.DXVK)?.let { env += "TINY_BIONIC_DXVK_DIR" to it.absolutePath }
         BionicImport.layerDir(ctx, BionicImport.VKD3D)?.let { env += "TINY_BIONIC_VKD3D_DIR" to it.absolutePath }
-        BionicImport.layerDir(ctx, BionicImport.CROSS86)?.let { dir ->
-            // Paket yang memakai LSE tidak boleh dijalankan di CPU ARMv8.0 (ilegal instruksi): jatuh kembali ke FEX
-            if (BionicImport.emulatorLse(dir) > 20 && !BionicImport.cpuHasLse()) {
-                Log.w(TAG, "Cross86 ${dir.name} memakai instruksi LSE tetapi CPU tanpa 'atomics'; memakai FEX")
-            } else {
-                env += "TINY_BIONIC_X86EMU_DIR" to dir.absolutePath
-                BionicImport.emulatorNames(dir).let { (amd64, x86) ->
-                    if (amd64.isNotEmpty()) env += "TINY_BIONIC_EMU_AMD64" to amd64
-                    if (x86.isNotEmpty()) env += "TINY_BIONIC_EMU_X86" to x86
-                    if (x86.isNotEmpty()) env += "TINY_BIONIC_HODLL" to x86
-                }
-            }
+        // Emulator x86: FEX ATAU Cross86 (bergantian seperti Winlator, tidak pernah keduanya). Cross86 dipakai bila dipilih di
+        // pengaturan (atau env shortcut TINY_BIONIC_EMULATOR=cross86), paketnya lengkap, dan CPU sanggup; selain itu FEX.
+        // TINY_BIONIC_EMULATOR=fex di env shortcut memaksa FEX walau Cross86 dipilih global.
+        val emuDir = pickCross86(ctx, ShortcutRunner.effectiveEnv(app, s))
+        if (emuDir != null) {
+            val (amd64, x86) = BionicImport.emulatorNames(emuDir)
+            env += "TINY_BIONIC_EMULATOR" to "cross86"
+            env += "TINY_BIONIC_X86EMU_DIR" to emuDir.absolutePath
+            env += "TINY_BIONIC_EMU_AMD64" to amd64
+            env += "TINY_BIONIC_EMU_X86" to x86
+        } else {
+            env += "TINY_BIONIC_EMULATOR" to "fex"
+            runCatching { BionicImport.applyFex(ctx, tool, imported ?: File(tool, "files")) }
+                .onFailure { Log.w(TAG, "FEX impor", it) }
         }
-        runCatching { BionicImport.applyFex(ctx, tool, imported ?: File(tool, "files")) }
-            .onFailure { Log.w(TAG, "FEX impor", it) }
         // Lapisan VK_LAYER_TINY_features (CMake: libVkLayer_tiny_features.so di nativeLibraryDir); dipasang skrip bila bukan Vortek
         File(ctx.applicationInfo.nativeLibraryDir, "libVkLayer_tiny_features.so").takeIf { it.isFile }
             ?.let { env += "TINY_BIONIC_VKLAYER" to it.absolutePath }
@@ -449,7 +474,7 @@ object BionicWine {
             if (i > 0) env += kv.substring(0, i) to kv.substring(i + 1)
         }
         // preset FEX dari setelan bionic (kosong = bawaan skrip); env shortcut di bawah tetap menimpanya
-        env += BionicFex.env()
+        if (emuDir == null) env += BionicFex.env() // preset FEX_* hanya berlaku bila FEX yang dipakai
         // env shortcut terakhir: menimpa bawaan di atas (mis. TINY_BIONIC_GFX=zink, FEX_*, WINEDEBUG)
         env += envPairs(ShortcutRunner.effectiveEnv(app, s))
 

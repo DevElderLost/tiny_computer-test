@@ -272,7 +272,8 @@ fun BionicGroup() {
             }
             DeckChoiceRow(
                 "Emulator x86 (Cross86)",
-                "Pengganti FEX untuk 64-bit (ARM64EC) dan 32-bit (WoW64) sekaligus, format .wcp Cross86 dari Winlator.",
+                "Bergantian dengan FEX seperti Winlator: bila Cross86 dipilih, FEX tidak dipakai (setelan FEX diabaikan); pilih FEX untuk kembali. " +
+                    "Berlaku 64-bit (ARM64EC) dan 32-bit (WoW64). Per shortcut: TINY_BIONIC_EMULATOR=fex atau cross86.",
                 listOf("" to "FEX") + emus.map { it to it }, emuSel,
             ) { emuSel = it; Cfg.bionicCross86Import = it }
             DeckActionRow("Import emulator x86 (.wcp)", "Paket Cross86 Winlator (cross86-arm64ec.dll + cross86-wow64.dll).", "Import") {

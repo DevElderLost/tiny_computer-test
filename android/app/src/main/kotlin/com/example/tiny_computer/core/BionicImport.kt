@@ -74,6 +74,13 @@ object BionicImport {
     fun layerDir(ctx: Context, kind: String): File? =
         layerSelected(kind).takeIf { it.isNotEmpty() }?.let { File(layerRoot(ctx, kind), it) }?.takeIf { it.isDirectory }
 
+    /**
+     * Folder Cross86 yang dipakai sesi ini: yang dipilih di pengaturan, atau (bila [forceLatest], mis. shortcut meminta
+     * TINY_BIONIC_EMULATOR=cross86 tanpa pilihan global) paket terakhir yang terpasang. Null = tidak ada.
+     */
+    fun cross86Dir(ctx: Context, forceLatest: Boolean): File? =
+        layerDir(ctx, CROSS86) ?: if (forceLatest) layerList(ctx, CROSS86).lastOrNull()?.let { File(layerRoot(ctx, CROSS86), it) } else null
+
     fun deleteLayer(ctx: Context, kind: String, name: String) {
         if (name.isNotEmpty()) File(layerRoot(ctx, kind), name).deleteTreeSafe()
     }

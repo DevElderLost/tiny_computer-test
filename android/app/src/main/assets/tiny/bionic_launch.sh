@@ -10,7 +10,7 @@
 #   TINY_BIONIC_EXE      path program (path host Android atau path Windows)
 #   TINY_BIONIC_GFX      wayland | zink | vortek
 #   TINY_BIONIC_LOG      (opsional) berkas log; bawaan $COMPAT/tiny-bionic.log
-#   TINY_BIONIC_DESKTOP  (opsional) NAMA,LxT: jalankan lewat `explorer /desktop=...`
+#   TINY_BIONIC_DESKTOP  (opsional) NAMA,LxT: jalankan lewat `explorer /desktop=...` (bawaan BionicWine.kt: shell,<ukuran layar>; 0/off = langsung)
 #   TINY_BIONIC_DRV      folder driver Turnip Android (adrenotools), berakhiran "/"
 #   TINY_BIONIC_DRVLIB   nama library driver (meta.json libraryName)
 #   TINY_BIONIC_AUDIO    port PulseAudio TCP (tiny: 4718)
@@ -32,7 +32,7 @@ VERSION=$(awk '{print $2}' "$TOOL/version" 2>/dev/null)
 [ -z "${TINY_BIONIC_DXVK_DIR:-}" ] || VERSION="$VERSION+dxvk=${TINY_BIONIC_DXVK_DIR##*/}"
 [ -z "${TINY_BIONIC_VKD3D_DIR:-}" ] || VERSION="$VERSION+vkd3d=${TINY_BIONIC_VKD3D_DIR##*/}"
 
-[ -z "${TINY_BIONIC_X86EMU_DIR:-}" ] || VERSION="$VERSION+emu=${TINY_BIONIC_X86EMU_DIR##*/}"
+# Emulator x86 (FEX atau Cross86) TIDAK masuk penanda prefix: bergantian lewat apply_emulator tanpa menyiapkan ulang prefix.
 
 mkdir -p "$COMPAT"
 LOG=${TINY_BIONIC_LOG:-$COMPAT/tiny-bionic.log}
@@ -69,21 +69,33 @@ if [ "${CPU_NOATOM:-0}" -gt 0 ]; then
 else
   echo "cpu: semua inti punya atomik LSE"
 fi
-# Log FEX ke stderr (ikut ke log ini) bila build FEX mendukung
-export FEX_SILENTLOG=${FEX_SILENTLOG:-0} FEX_OUTPUTLOG=${FEX_OUTPUTLOG:-stderr}
-
 # Sinkronisasi: ntsync ruang-pengguna (Android tanpa /dev/ntsync) dengan esync sebagai cadangan
 export WINENTSYNC=${WINENTSYNC:-1} WINEESYNC=${WINEESYNC:-1}
 export NTSYNC_SHM=$COMPAT/ntsync-shm
-export HODLL=${TINY_BIONIC_HODLL:-libwow64fex.dll}
-# FEX: bawaan DroidDeck-Proton; FEX_* dari lingkungan shortcut menang
-export FEX_TSOENABLED=${FEX_TSOENABLED:-1} FEX_VECTORTSOENABLED=${FEX_VECTORTSOENABLED:-0} \
-  FEX_MEMCPYSETTSOENABLED=${FEX_MEMCPYSETTSOENABLED:-0} FEX_HALFBARRIERTSOENABLED=${FEX_HALFBARRIERTSOENABLED:-1} \
-  FEX_X87REDUCEDPRECISION=${FEX_X87REDUCEDPRECISION:-1} FEX_MULTIBLOCK=${FEX_MULTIBLOCK:-1} \
-  FEX_MAXINST=${FEX_MAXINST:-500} FEX_DISKCACHE=${FEX_DISKCACHE:-1}
-
-echo "fex $(env | grep '^FEX_' | sort | tr '\n' ' ')"
-echo "fex build: $(grep -a -o -m1 'FEX-[0-9][0-9.]*[0-9A-Za-z.+-]*' "$WD/lib/wine/aarch64-windows/libarm64ecfex.dll" 2>/dev/null | head -1)"
+# Emulator x86: FEX ATAU Cross86, bergantian seperti Winlator (tidak pernah keduanya). Cross86 hanya bila BionicWine.kt
+# memilihnya (TINY_BIONIC_EMULATOR=cross86 + DLL-nya lengkap); selain itu FEX. Env shortcut TINY_BIONIC_EMULATOR=fex|cross86 menimpa.
+EMUL=fex
+if [ "${TINY_BIONIC_EMULATOR:-fex}" = cross86 ] && [ -n "${TINY_BIONIC_EMU_AMD64:-}" ] && [ -n "${TINY_BIONIC_EMU_X86:-}" ] \
+   && [ -d "${TINY_BIONIC_X86EMU_DIR:-/nonexistent}" ]; then
+  EMUL=cross86
+fi
+if [ "$EMUL" = cross86 ]; then
+  # Cross86 aktif: FEX tidak dimuat sama sekali (registry Wow64 dan HODLL menunjuk Cross86; tanpa env FEX_*)
+  export HODLL=$TINY_BIONIC_EMU_X86
+  echo "emulator x86: Cross86 ($TINY_BIONIC_X86EMU_DIR); FEX tidak dipakai"
+else
+  export HODLL=${TINY_BIONIC_HODLL:-libwow64fex.dll}
+  # Log FEX ke stderr (ikut ke log ini) bila build FEX mendukung
+  export FEX_SILENTLOG=${FEX_SILENTLOG:-0} FEX_OUTPUTLOG=${FEX_OUTPUTLOG:-stderr}
+  # FEX: bawaan DroidDeck-Proton; FEX_* dari lingkungan shortcut menang
+  export FEX_TSOENABLED=${FEX_TSOENABLED:-1} FEX_VECTORTSOENABLED=${FEX_VECTORTSOENABLED:-0} \
+    FEX_MEMCPYSETTSOENABLED=${FEX_MEMCPYSETTSOENABLED:-0} FEX_HALFBARRIERTSOENABLED=${FEX_HALFBARRIERTSOENABLED:-1} \
+    FEX_X87REDUCEDPRECISION=${FEX_X87REDUCEDPRECISION:-1} FEX_MULTIBLOCK=${FEX_MULTIBLOCK:-1} \
+    FEX_MAXINST=${FEX_MAXINST:-500} FEX_DISKCACHE=${FEX_DISKCACHE:-1}
+  echo "emulator x86: FEX"
+  echo "fex $(env | grep '^FEX_' | sort | tr '\n' ' ')"
+  echo "fex build: $(grep -a -o -m1 'FEX-[0-9][0-9.]*[0-9A-Za-z.+-]*' "$WD/lib/wine/aarch64-windows/libarm64ecfex.dll" 2>/dev/null | head -1)"
+fi
 
 # ---------------------------------------------------------------- grafis
 # Vulkan: driver Turnip Android (adrenotools) lewat adapter Wayland bionic-vulkan-wrapper milik paket.
@@ -315,6 +327,7 @@ prepare_prefix() {
   P=$COMPAT/pfx
   drive_z "$P"
   if [ -f "$P/.tiny-bionic" ] && [ "$(cat "$P/.tiny-bionic")" = "$VERSION" ]; then return 0; fi
+  rm -f "$COMPAT/.tiny-emu" # prefix disiapkan ulang: pilihan emulator harus ditulis lagi oleh apply_emulator
   if [ ! -f "$P/system.reg" ]; then
     echo "prefix baru dari template layer"
     mkdir -p "$P" && T=$WD/default_pfx
@@ -339,11 +352,6 @@ prepare_prefix() {
     link_dir "$C/aarch64-windows" "$P/drive_c/windows/system32"
     link_dir "$C/i386-windows" "$P/drive_c/windows/syswow64"
   done
-  if [ -n "${TINY_BIONIC_X86EMU_DIR:-}" ]; then
-    echo "emulator x86 alternatif: $TINY_BIONIC_X86EMU_DIR"
-    link_dir "$TINY_BIONIC_X86EMU_DIR/aarch64-windows" "$P/drive_c/windows/system32"
-    link_dir "$TINY_BIONIC_X86EMU_DIR/i386-windows" "$P/drive_c/windows/syswow64"
-  fi
   # Profil layer ini selalu C:\users\xuser, Proton memakai steamuser: saling tautan supaya save sama
   U=$P/drive_c/users
   if [ -d "$U/steamuser" ] && [ ! -e "$U/xuser" ]; then ln -s steamuser "$U/xuser"
@@ -352,15 +360,6 @@ prepare_prefix() {
   [ -e "$P/dosdevices/z:" ] || ln -s / "$P/dosdevices/z:"
   echo "$(date +%H:%M:%S) builtin ditautkan; mengimpor desktop.reg"
   wine_ regedit /S "$(winpath "$TOOL/bionic/desktop.reg")"
-  # Emulator x86: Wine memilih DLL-nya dari HKLM\Software\Microsoft\Wow64\{amd64,x86} (nama DLL di system32, tanpa path).
-  # Seperti Winlator, nilai ini tidak boleh kosong: ditulis saat Cross86 dipilih dan dikembalikan ke FEX saat dicabut.
-  EMU=${TINY_BIONIC_EMU_AMD64:-}
-  if [ -n "$EMU" ] || { [ -f "$P/.tiny-bionic" ] && grep -q '+emu=' "$P/.tiny-bionic"; }; then
-    printf 'Windows Registry Editor Version 5.00\r\n\r\n[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Wow64\\amd64]\r\n@="%s"\r\n\r\n[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Wow64\\x86]\r\n@="%s"\r\n' \
-      "${EMU:-libarm64ecfex.dll}" "${TINY_BIONIC_EMU_X86:-libwow64fex.dll}" > "$COMPAT/emulator.reg"
-    wine_ regedit /S "$(winpath "$COMPAT/emulator.reg")"
-    echo "Wow64 amd64=${EMU:-libarm64ecfex.dll} x86=${TINY_BIONIC_EMU_X86:-libwow64fex.dll}"
-  fi
   echo "$(date +%H:%M:%S) regedit selesai; menutup wineserver prefix"
   n=0
   while [ $n -lt 120 ] && programs_left; do sleep 1; n=$((n + 1)); done
@@ -369,16 +368,51 @@ prepare_prefix() {
   echo "$VERSION" > "$P/.tiny-bionic"
   echo "prefix siap"
 }
+# Emulator x86 aktif untuk prefix: Wine memilih DLL-nya dari HKLM\Software\Microsoft\Wow64\{amd64,x86} (nama DLL di system32,
+# tanpa path). Seperti Winlator, nilai ini tidak boleh kosong dan selalu mengikuti pilihan sekarang: Cross86 menggantikan FEX
+# (registry + HODLL ke Cross86), FEX dipulihkan saat Cross86 tidak dipilih. Hanya ditulis ulang bila pilihannya berubah.
+apply_emulator() {
+  P=$COMPAT/pfx
+  W=$P/drive_c/windows
+  if [ "$EMUL" = cross86 ]; then
+    want="cross86|$TINY_BIONIC_X86EMU_DIR|$TINY_BIONIC_EMU_AMD64|$TINY_BIONIC_EMU_X86"
+    EA=$TINY_BIONIC_EMU_AMD64 EX=$TINY_BIONIC_EMU_X86
+  else
+    want=fex
+    EA=libarm64ecfex.dll EX=libwow64fex.dll
+  fi
+  [ "$(cat "$COMPAT/.tiny-emu" 2>/dev/null)" = "$want" ] && return 0
+  if [ "$EMUL" = cross86 ]; then
+    echo "emulator x86: memasang Cross86 ($TINY_BIONIC_X86EMU_DIR)"
+    link_dir "$TINY_BIONIC_X86EMU_DIR/aarch64-windows" "$W/system32"
+    link_dir "$TINY_BIONIC_X86EMU_DIR/i386-windows" "$W/syswow64"
+  else
+    echo "emulator x86: kembali ke FEX (tautan Cross86 dilepas)"
+    for f in "$W"/system32/cross86-* "$W"/syswow64/cross86-*; do [ -L "$f" ] && rm -f "$f"; done
+  fi
+  printf 'Windows Registry Editor Version 5.00\r\n\r\n[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Wow64\\amd64]\r\n@="%s"\r\n\r\n[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Wow64\\x86]\r\n@="%s"\r\n' \
+    "$EA" "$EX" > "$COMPAT/emulator.reg"
+  wine_ regedit /S "$(winpath "$COMPAT/emulator.reg")"
+  echo "Wow64 amd64=$EA x86=$EX"
+  n=0
+  while [ $n -lt 120 ] && programs_left; do sleep 1; n=$((n + 1)); done
+  stop_wine
+  echo "$want" > "$COMPAT/.tiny-emu"
+}
 echo "$(date +%H:%M:%S) menyiapkan prefix"
 prepare_prefix
+apply_emulator
 echo "$(date +%H:%M:%S) prefix siap dipakai"
 
 # ---------------------------------------------------------------- jalankan
 case "$EXE" in [A-Za-z]:[\\/]*) ;; *) cd "${TINY_BIONIC_WORKDIR:-$(dirname "$EXE")}" 2>/dev/null || cd "$(dirname "$EXE")" || exit 1 ;; esac
-if [ -n "${TINY_BIONIC_DESKTOP:-}" ]; then
+# Desktop virtual Wine seperti Winlator: `wine explorer /desktop=shell,LxT program.exe`. Env shortcut TINY_BIONIC_DESKTOP=0 (atau off)
+# menjalankan program langsung tanpa explorer; nilai lain (mis. shell,1280x720) menimpa ukuran bawaan.
+case "${TINY_BIONIC_DESKTOP:-}" in ""|0|off|OFF|none) DESK= ;; *) DESK=$TINY_BIONIC_DESKTOP ;; esac
+if [ -n "$DESK" ]; then
   case "$EXE" in /*) WEXE=$(winpath "$EXE") ;; *) WEXE=$EXE ;; esac
-  printf '%s menjalankan: explorer /desktop=%s %s %s\n' "$(date +%H:%M:%S)" "$TINY_BIONIC_DESKTOP" "$WEXE" "$*"
-  wine_ explorer "/desktop=$TINY_BIONIC_DESKTOP" "$WEXE" "$@" &
+  printf '%s menjalankan: explorer /desktop=%s %s %s\n' "$(date +%H:%M:%S)" "$DESK" "$WEXE" "$*"
+  wine_ explorer "/desktop=$DESK" "$WEXE" "$@" &
 else
   echo "$(date +%H:%M:%S) menjalankan: $EXE $*"
   wine_ "$EXE" "$@" &
