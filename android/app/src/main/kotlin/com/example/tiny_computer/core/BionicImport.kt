@@ -205,14 +205,33 @@ object BionicImport {
         val p = profile(src)
         if (p.optString("type").lowercase() !in setOf("proton", "wine")) throw IOException("Ini bukan .wcp Proton/Wine (${p.optString("type")})")
         val wine = p.optJSONObject("wine") ?: p.optJSONObject("proton") ?: throw IOException("profile.json tanpa bagian wine")
-        val bin = File(src, wine.optString("binPath", "bin"))
-        val lib = File(src, wine.optString("libPath", "lib"))
-        if (!File(lib, "wine/aarch64-unix").isDirectory) throw IOException("Hanya Proton arm64ec (lib/wine/aarch64-unix tidak ada)")
+        val binPath = wine.optString("binPath", "bin")
+        val libPath = wine.optString("libPath", "lib")
+        val packName = wine.optString("prefixPack", "prefixPack.txz")
+        // Pohon paket dipindahkan UTUH. Build proton-wayland-test menyimpan berkas aslinya di arm64-v8a/{bin,lib} dan
+        // hanya menaruh symlink relatif bin -> arm64-v8a/bin, lib -> arm64-v8a/lib di akar; Wine menghitung jalur
+        // data/nls dari tata letak asli itu. Memindahkan symlink bin/lib saja (cara lama) memutus tautannya, dan
+        // bin/wine jadi "inaccessible or not found" (kode keluar 127).
         val files = File(tmp, "pkg/files").apply { mkdirs() }
-        val share = File(src, "share")
-        if (!bin.renameTo(File(files, "bin")) || !lib.renameTo(File(files, "lib"))) throw IOException("bin/ atau lib/ tidak ada")
-        if (share.isDirectory) share.renameTo(File(files, "share"))
-        val pack = File(src, wine.optString("prefixPack", "prefixPack.txz"))
+        for (child in src.listFiles().orEmpty()) {
+            if (child.name == "profile.json" || child.name == packName) continue
+            if (!child.renameTo(File(files, child.name))) throw IOException("Gagal memindahkan ${child.name}")
+        }
+        // profile.json yang memakai jalur lain (mis. binPath = "opt/bin"): sediakan bin/lib/share di akar bila belum ada
+        for ((want, have) in listOf("bin" to binPath, "lib" to libPath)) {
+            if (File(files, want).exists() || have == want) continue
+            if (!File(files, have).exists()) throw IOException("$have tidak ada di paket")
+            Os.symlink(have, File(files, want).path)
+        }
+        // jalur normal (bin/, lib/) lebih dulu; bila tidak ada/putus, arm64-v8a/ (cadangan yang sama dipakai bionic_launch.sh)
+        val libDir = listOf("lib", "arm64-v8a/lib").map { File(files, it) }.firstOrNull { File(it, "wine/aarch64-unix").isDirectory }
+            ?: throw IOException("Hanya Proton arm64ec (lib/wine/aarch64-unix tidak ada di lib/ maupun arm64-v8a/lib/)")
+        val binDir = listOf("bin", "arm64-v8a/bin").map { File(files, it) }.firstOrNull { File(it, "wineserver").exists() }
+            ?: throw IOException("bin/wineserver tidak ada di bin/ maupun arm64-v8a/bin/")
+        val loader = listOf(File(libDir, "wine/aarch64-unix/wine"), File(binDir, "wine")).firstOrNull { it.exists() }
+            ?: throw IOException("Loader Wine tidak ada (lib/wine/aarch64-unix/wine atau bin/wine)")
+        loader.setExecutable(true, false)
+        val pack = File(src, packName)
         if (pack.isFile) {
             val pfx = File(files, "default_pfx").apply { mkdirs() }
             pack.inputStream().use { i ->
