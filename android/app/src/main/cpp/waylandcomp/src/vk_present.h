@@ -134,8 +134,25 @@ struct vkp_perf {
     unsigned base_presents;               /* black frames presented under the display layers */
     unsigned base_kept;                   /* layer frames that kept the black frame already there */
     unsigned gpu_release_waits;           /* layer-buffer release fences waited for on the GPU */
+    unsigned ring_frames;                 /* frames sent through the frame ring (no CPU wait) */
+    unsigned ring_full;                   /* scenes skipped because every ring slot was still on the GPU */
+    unsigned ring_depth_sum;              /* frames in flight at each ring submit (sum, for the average) */
 };
 void vkp_perf_take(struct vkp_perf *out);
+
+/* ---- frame ring ----
+ * A plain scene (no effects, frame generation, HDR or alpha blend) is submitted and presented WITHOUT
+ * the compositor thread waiting for the GPU: up to VKP_RING frames are in flight, each with its own
+ * command buffer, semaphores and fence. The GPU is shared with the game, so a blit waited for one by one
+ * ran at one frame per GPU latency (60-100 ms on a busy Adreno) however fast the game drew. Everything
+ * a frame reads stays alive until its serial has finished: vkp_image_destroy defers, and compositor.c
+ * holds a replaced buffer's release back (vkp_serial_done). Serials count submitted frames from 1. */
+#define VKP_RING 3
+void vkp_ring_poll(void);                /* reap finished frames (never blocks) */
+void vkp_set_sync_present(int on);       /* the "Sync Present" switch: 1 = no frame ring, any thread, takes effect on the next scene */
+int vkp_ring_full(void);                 /* 1 = no free slot: skip this scene, the next tick tries again */
+uint64_t vkp_serial_submitted(void);     /* serial of the newest frame handed to the GPU (0 = none yet) */
+uint64_t vkp_serial_done(void);          /* every frame up to this serial has finished on the GPU */
 /* 1 when a release fence (sync_file) can be handed to the GPU as a wait (VK_KHR_external_semaphore_fd):
  * the layer pool then reuses a buffer the display is still reading without blocking on the CPU. */
 int vkp_can_wait_sync_fd(void);

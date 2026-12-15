@@ -358,6 +358,8 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeVsync(JNIEnv *env, j
 JNIEXPORT void JNICALL
 Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetHideShell(JNIEnv *env, jclass clazz, jboolean hide) {
     g_hide_shell = hide ? 1 : 0;
+    __android_log_print(ANDROID_LOG_INFO, TAG, "hide shell %s (explorer.exe's windows and the wallpaper %s drawn)",
+                        hide ? "on" : "off", hide ? "are not" : "are");
 }
 
 /* Zero-copy layer mode (DROIDDECK_WAYLAND_ZERO_COPY=1 at launch, the drawer's switch live): one fullscreen
@@ -370,6 +372,13 @@ Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetZeroCopy(JNIEnv *
     if (!live) g_zero_copy = on ? 1 : 0; /* read by ahb_swapchain_init before the queue drains */
     droiddeck_host_zero_copy(on ? 1 : 0, live);
     __android_log_print(ANDROID_LOG_INFO, TAG, "zero-copy layer mode %s%s", on ? "on" : "off", live ? " (live)" : "");
+}
+
+/* "Sync Present" switch: 1 = no frame ring (every scene waits for the GPU), 0 = the ring. Any thread, any time. */
+JNIEXPORT void JNICALL
+Java_com_droiddeck_launcher_wayland_WaylandCompositor_nativeSetSyncPresent(JNIEnv *env, jclass clazz, jboolean on) {
+    (void)env; (void)clazz;
+    vkp_set_sync_present(on == JNI_TRUE);
 }
 
 /* Milliseconds since the compositor last put a game frame on the layer without a copy; -1 = never

@@ -48,7 +48,7 @@ export HOME=$COMPAT WINEPREFIX=$COMPAT/pfx TMPDIR=$RTD XDG_RUNTIME_DIR=$RTD LANG
 export USER=steamuser LOGNAME=steamuser
 # +seh dan +loaddll: alamat dan register tiap exception serta basis tiap DLL, untuk memetakan crash (mis. c000001d).
 # Ganti lewat env shortcut WINEDEBUG=err+all,fixme-all bila log terlalu besar.
-export WINEDEBUG=${WINEDEBUG:-err+all,fixme-all,warn+waylanddrv,+seh,+loaddll}
+export WINEDEBUG=${WINEDEBUG:-err+all,fixme-all,warn+waylanddrv}
 export WINE_NEW_NDIS=${WINE_NEW_NDIS:-1}
 export XENVIRONMENT=$TOOL/bionic/Xdefaults
 export GST_PLUGIN_SYSTEM_PATH=$PACK/lib/gstreamer-1.0 GST_REGISTRY=$COMPAT/gst-registry.bin GST_REGISTRY_FORK=no
@@ -97,6 +97,11 @@ else
   echo "PERINGATAN: driver Turnip Android tidak ada ($DRV); adapter memakai libvulkan sistem"
 fi
 export VK_ICD_FILENAMES=$PACK/adapter/icd.json
+# Zero-copy (banner_ahb_v1): compositor memasang global itu, tetapi buffer gralloc game hanya dipakai bila adapter Vulkan Wayland
+# (bionic-vulkan-wrapper) dibuild dengan patch banner_ahb_v1. Catat apakah adapter paket ini memilikinya (hanya diagnostik).
+AHB=TIDAK
+for L in "$PACK"/adapter/*.so*; do [ -f "$L" ] && grep -q banner_ahb_v1 "$L" 2>/dev/null && AHB=ada; done
+echo "adapter Vulkan: banner_ahb_v1=$AHB (zero-copy ${TINY_BIONIC_ZEROCOPY:-bawaan Pengaturan})"
 
 # Adreno 60x/61x tanpa multiview hardware: Turnip hanya melaporkan Vulkan 1.0 sehingga DXVK ("butuh 1.3") melewati GPU.
 # TU_DEBUG=noconform membuka 1.3 + multiViewport (tidak lolos uji konformansi). Bila sysfs tidak bisa dibaca, pakai

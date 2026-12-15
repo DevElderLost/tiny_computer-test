@@ -214,6 +214,30 @@ object Cfg {
     var bionicWaylandForceSync: Boolean
         get() = TinyPrefs.getBool("bionicWaylandForceSync", true)
         set(v) = TinyPrefs.setBool("bionicWaylandForceSync", v)
+    /** Wine bionic Wayland langsung: sembunyikan window explorer.exe (desktop virtual, wallpaper, taskbar) agar game jadi satu-satunya window. */
+    var bionicHideShell: Boolean
+        get() = TinyPrefs.getBool("bionicHideShell", true)
+        set(v) = TinyPrefs.setBool("bionicHideShell", v)
+    /** Compositor Wayland: Sync Present (tanpa frame ring; setiap scene menunggu GPU, seperti sebelum ring). Bawaan mati = frame ring. */
+    var bionicWaylandSyncPresent: Boolean
+        get() = TinyPrefs.getBool("bionicWaylandSyncPresent", false)
+        set(v) = TinyPrefs.setBool("bionicWaylandSyncPresent", v)
+    /** Batas FPS DXVK (DXVK_FRAME_RATE + dxgi/d3d9.maxFrameRate); 0 = tanpa batas. */
+    var bionicDxvkFps: Int
+        get() = TinyPrefs.getInt("bionicDxvkFps", 0)
+        set(v) = TinyPrefs.setInt("bionicDxvkFps", v)
+    /** DXVK dxgi.maxFrameLatency = 1 (antrean frame terpendek, input lebih responsif). */
+    var bionicDxvkLatency1: Boolean
+        get() = TinyPrefs.getBool("bionicDxvkLatency1", false)
+        set(v) = TinyPrefs.setBool("bionicDxvkLatency1", v)
+    /** DXVK_ASYNC=1 (hanya berpengaruh pada build DXVK async/gplasync). */
+    var bionicDxvkAsync: Boolean
+        get() = TinyPrefs.getBool("bionicDxvkAsync", false)
+        set(v) = TinyPrefs.setBool("bionicDxvkAsync", v)
+    /** DXVK_GPLASYNCCACHE=1 (cache pipeline gplasync). */
+    var bionicDxvkAsyncCache: Boolean
+        get() = TinyPrefs.getBool("bionicDxvkAsyncCache", false)
+        set(v) = TinyPrefs.setBool("bionicDxvkAsyncCache", v)
     /** Wine bionic Wayland langsung: buffer gralloc game dipasang langsung di display layer (tanpa salinan compositor). */
     var bionicWaylandZeroCopy: Boolean
         get() = TinyPrefs.getBool("bionicWaylandZeroCopy", true)

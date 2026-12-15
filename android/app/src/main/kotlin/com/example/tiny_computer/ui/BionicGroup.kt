@@ -91,6 +91,12 @@ fun BionicGroup() {
     var emuSel by remember { mutableStateOf(Cfg.bionicCross86Import) }
     var wlForceSync by remember { mutableStateOf(Cfg.bionicWaylandForceSync) }
     var wlZeroCopy by remember { mutableStateOf(Cfg.bionicWaylandZeroCopy) }
+    var wlSyncPresent by remember { mutableStateOf(Cfg.bionicWaylandSyncPresent) }
+    var wlHideShell by remember { mutableStateOf(Cfg.bionicHideShell) }
+    var dxvkFps by remember { mutableStateOf(Cfg.bionicDxvkFps) }
+    var dxvkLat1 by remember { mutableStateOf(Cfg.bionicDxvkLatency1) }
+    var dxvkAsync by remember { mutableStateOf(Cfg.bionicDxvkAsync) }
+    var dxvkAsyncCache by remember { mutableStateOf(Cfg.bionicDxvkAsyncCache) }
     var turnipSel by remember { mutableStateOf(Cfg.bionicTurnip) }
     val emus = remember(rev) { BionicImport.layerList(ctx, BionicImport.CROSS86) }
     val turnips = remember(rev) { VulkanDrivers.installedAndroid(ctx) }
@@ -291,6 +297,34 @@ fun BionicGroup() {
                     "menahan jalur ini. Env shortcut TINY_BIONIC_ZEROCOPY=0/1 menimpa.",
                 wlZeroCopy,
             ) { wlZeroCopy = it; Cfg.bionicWaylandZeroCopy = it }
+            DeckToggleRow(
+                "Sembunyikan shell Wine (Wayland langsung)",
+                "Tidak menggambar window explorer.exe (desktop virtual /desktop=..., wallpaper, taskbar): game menjadi satu-satunya window dan " +
+                    "scene seukuran frame game, syarat zero-copy. Matikan bila ingin melihat taskbar/desktop Wine. " +
+                    "Env shortcut TINY_BIONIC_HIDESHELL=0/1 menimpa.",
+                wlHideShell,
+            ) { wlHideShell = it; Cfg.bionicHideShell = it }
+            DeckToggleRow(
+                "Sync Present (compositor)",
+                "Mati (bawaan): scene polos dikirim lewat frame ring (sampai 3 frame di GPU, compositor tidak menunggu). Nyala: tiap scene " +
+                    "menunggu GPU satu per satu seperti sebelum ring; pakai bila gambar robek/berkedip atau GPU tidak stabil. " +
+                    "Berlaku di peluncuran berikutnya. Env shortcut TINY_BIONIC_SYNCPRESENT=0/1 menimpa.",
+                wlSyncPresent,
+            ) { wlSyncPresent = it; Cfg.bionicWaylandSyncPresent = it }
+            DeckChoiceRow(
+                "Batas FPS DXVK", "DXVK_FRAME_RATE + dxgi/d3d9.maxFrameRate. Env shortcut DXVK_FRAME_RATE=... menimpa.",
+                listOf(0 to "Tanpa batas") + listOf(20, 30, 40, 50, 60, 70, 80, 90, 100, 110, 120).map { it to "$it FPS" },
+                dxvkFps,
+            ) { dxvkFps = it; Cfg.bionicDxvkFps = it }
+            DeckToggleRow("DXVK maxFrameLatency = 1", "Antrean frame terpendek: input lebih responsif, FPS bisa turun sedikit.", dxvkLat1) {
+                dxvkLat1 = it; Cfg.bionicDxvkLatency1 = it
+            }
+            DeckToggleRow("DXVK Async", "DXVK_ASYNC=1; hanya berpengaruh pada build DXVK async/gplasync.", dxvkAsync) {
+                dxvkAsync = it; Cfg.bionicDxvkAsync = it
+            }
+            DeckToggleRow("DXVK Async cache", "DXVK_GPLASYNCCACHE=1 (build gplasync).", dxvkAsyncCache) {
+                dxvkAsyncCache = it; Cfg.bionicDxvkAsyncCache = it
+            }
             note?.let { DeckNote(it) }
             DeckActionRow("Hapus paket dan prefix", "Data game di prefix bionic ikut terhapus.", "Hapus") {
                 if (busy != null) return@DeckActionRow

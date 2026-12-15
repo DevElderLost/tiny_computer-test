@@ -56,6 +56,21 @@ static VkCommandPool g_pool;
 static VkCommandBuffer g_cmds[MAX_PRESENTS];
 static VkSemaphore g_acqs[MAX_PRESENTS], g_rnds[MAX_PRESENTS];
 static VkFence g_fence;
+
+/* The frame ring (vk_present.h, "frame ring"). Slot i is free when g_rserial[i] == 0. */
+static VkCommandBuffer g_rcmd[VKP_RING];
+static VkSemaphore g_racq[VKP_RING], g_rrnd[VKP_RING];
+static VkFence g_rfence[VKP_RING];
+static uint64_t g_rserial[VKP_RING];
+static uint64_t g_serial_next = 1;       /* serial the next ring/legacy frame takes */
+static uint64_t g_serial_done;           /* every serial up to this one has finished */
+static int g_ring_enabled = 1;           /* off with the file $XDG_RUNTIME_DIR/sync-present (A/B, safe fallback) */
+static volatile int g_sync_present;      /* the "Sync Present" switch (live): every scene waits for the GPU, as before the ring */
+#define RING_ON() (g_ring_enabled && !g_sync_present)
+/* Images whose owner let go while a frame that may read them was still on the GPU. */
+struct deferred_img { struct vkp_image *img; uint64_t serial; struct deferred_img *next; };
+static struct deferred_img *g_deferred;
+static void image_destroy_now(struct vkp_image *img);
 /* Extra swapchain images this swapchain was built with (frame generation: one per generated
  * frame, so all presents of a scene frame queue without waiting for a vblank). */
 static int g_swap_extra;
@@ -159,8 +174,90 @@ static VkResult wait_gpu_fence(const char *what) {
     return r;
 }
 
+static int ring_inflight(void) {
+    for (int i = 0; i < VKP_RING; i++) if (g_rserial[i]) return 1;
+    return 0;
+}
+
+static void deferred_reap(void) {
+    struct deferred_img **pp = &g_deferred;
+    while (*pp) {
+        struct deferred_img *d = *pp;
+        if (d->serial <= g_serial_done) {
+            *pp = d->next;
+            image_destroy_now(d->img);
+            free(d);
+        } else {
+            pp = &d->next;
+        }
+    }
+}
+
+/* Reap the frames the GPU has finished (never blocks). The done serial is the oldest frame still in
+ * flight minus one, so it does not depend on the fences signalling in order. */
+static void ring_poll_impl(void) {
+    if (g_dev_state != 1) return;
+    for (int i = 0; i < VKP_RING; i++) {
+        if (!g_rserial[i]) continue;
+        VkResult r = g_vk.GetFenceStatus(g_dev, g_rfence[i]);
+        if (r == VK_SUCCESS) g_rserial[i] = 0;
+        else if (r == VK_ERROR_DEVICE_LOST) { device_lost("ring fence status"); return; }
+    }
+    uint64_t lowest = 0;
+    for (int i = 0; i < VKP_RING; i++)
+        if (g_rserial[i] && (!lowest || g_rserial[i] < lowest)) lowest = g_rserial[i];
+    g_serial_done = lowest ? lowest - 1 : g_serial_next - 1;
+    deferred_reap();
+}
+
+/* Block until every ring frame has finished (the legacy path and the one-off submits need the queue and
+ * g_cmds[0] to themselves). */
+static void ring_wait_all(void) {
+    if (g_dev_state != 1) return;
+    for (int i = 0; i < VKP_RING; i++) {
+        if (!g_rserial[i]) continue;
+        VkResult r = timed_wait(g_rfence[i], 2000000000ULL);
+        if (r == VK_ERROR_DEVICE_LOST) { device_lost("ring wait"); return; }
+    }
+    ring_poll_impl();
+}
+
+/* After vkDeviceWaitIdle: everything submitted has finished. */
+static void ring_all_done(void) {
+    for (int i = 0; i < VKP_RING; i++) g_rserial[i] = 0;
+    g_serial_done = g_serial_next - 1;
+    deferred_reap();
+}
+
+void vkp_ring_poll(void) { ring_poll_impl(); }
+void vkp_set_sync_present(int on) {
+    g_sync_present = on ? 1 : 0;
+    droiddeck_log("gpu", "sync present %s: %s", on ? "on" : "off",
+               on ? "every scene waits for the GPU, one at a time (no frame ring)" : "plain scenes go through the frame ring");
+}
+int vkp_ring_full(void) {
+    static int64_t full_since_ns;
+    ring_poll_impl();
+    if (!RING_ON() || g_dev_state != 1) return 0;
+    for (int i = 0; i < VKP_RING; i++) if (!g_rserial[i]) { full_since_ns = 0; return 0; }
+    g_perf.ring_full++;
+    /* A GPU that never finishes would keep every scene skipped for good: after 2 s of "full" wait for it
+     * here (bounded) so a hang or a lost device is noticed the way it was with the blocking wait. */
+    const int64_t now = perf_now();
+    if (!full_since_ns) full_since_ns = now;
+    else if (now - full_since_ns > 2000000000LL) {
+        full_since_ns = 0;
+        ring_wait_all();
+        for (int i = 0; i < VKP_RING; i++) if (!g_rserial[i]) return 0;
+    }
+    return 1;
+}
+uint64_t vkp_serial_submitted(void) { return g_serial_next - 1; }
+uint64_t vkp_serial_done(void) { return g_serial_done; }
+
 /* 1 = g_fence and g_cmds[0] are free to reuse; 0 = a submit that timed out is still running. */
 static int gpu_idle(void) {
+    if (ring_inflight()) ring_wait_all(); /* the one-off submits and the legacy frame own the queue */
     if (!g_fence_inflight) return 1;
     VkResult r = g_vk.GetFenceStatus(g_dev, g_fence);
     if (r == VK_SUCCESS) {
@@ -285,6 +382,12 @@ static void reset_sync(void) {
         g_vk.CreateSemaphore(g_dev, &semci, NULL, &g_acqs[k]);
         g_vk.CreateSemaphore(g_dev, &semci, NULL, &g_rnds[k]);
     }
+    for (int k = 0; k < VKP_RING; k++) {
+        if (g_racq[k]) g_vk.DestroySemaphore(g_dev, g_racq[k], NULL);
+        if (g_rrnd[k]) g_vk.DestroySemaphore(g_dev, g_rrnd[k], NULL);
+        g_vk.CreateSemaphore(g_dev, &semci, NULL, &g_racq[k]);
+        g_vk.CreateSemaphore(g_dev, &semci, NULL, &g_rrnd[k]);
+    }
 }
 
 static int g_acq_stalls; /* consecutive acquires that returned no image (see acquire_image) */
@@ -295,6 +398,7 @@ static void destroy_swapchain(void) {
     g_swap_uncapped = 0;
     if (g_dev_state != 1) return;
     g_vk.DeviceWaitIdle(g_dev);
+    ring_all_done();
     reset_sync();
     for (uint32_t i = 0; i < g_nimg; i++) blendp_forget_image(g_images[i]);
     if (g_swapchain) g_vk.DestroySwapchainKHR(g_dev, g_swapchain, NULL);
@@ -647,6 +751,22 @@ static int dev_init(void) {
     g_vk.AllocateCommandBuffers(g_dev, &cai, g_cmds);
     VkFenceCreateInfo fci = {.sType = VK_STRUCTURE_TYPE_FENCE_CREATE_INFO};
     g_vk.CreateFence(g_dev, &fci, NULL, &g_fence);
+    {
+        VkCommandBufferAllocateInfo rai = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_ALLOCATE_INFO,
+                                           .commandPool = g_pool, .level = VK_COMMAND_BUFFER_LEVEL_PRIMARY,
+                                           .commandBufferCount = VKP_RING};
+        if (g_vk.AllocateCommandBuffers(g_dev, &rai, g_rcmd) != VK_SUCCESS) g_ring_enabled = 0;
+        for (int i = 0; i < VKP_RING; i++)
+            if (g_vk.CreateFence(g_dev, &fci, NULL, &g_rfence[i]) != VK_SUCCESS) g_ring_enabled = 0;
+        const char *rt = getenv("XDG_RUNTIME_DIR");
+        char flag[512];
+        if (rt && snprintf(flag, sizeof(flag), "%s/sync-present", rt) < (int)sizeof(flag) && access(flag, F_OK) == 0) {
+            g_ring_enabled = 0;
+            droiddeck_log("gpu", "frame ring off (%s exists): every scene waits for the GPU, one at a time", flag);
+        } else if (g_ring_enabled) {
+            droiddeck_log("gpu", "frame ring on: up to %d scenes in flight, the compositor thread does not wait for the GPU", VKP_RING);
+        }
+    }
 
     vkp_effects_bind_device(g_dev, g_pd, &g_memprops);
     hdrc_bind_device(g_dev, &g_memprops);
@@ -1302,6 +1422,24 @@ int vkp_image_height(const struct vkp_image *img) { return img ? img->h : 0; }
 
 void vkp_image_destroy(struct vkp_image *img) {
     if (!img) return;
+    /* A frame still on the GPU may be reading it: destroy it when that frame has finished. */
+    if (g_serial_next - 1 > g_serial_done) ring_poll_impl();
+    if (g_serial_next - 1 > g_serial_done && g_dev_state == 1) {
+        struct deferred_img *d = malloc(sizeof(*d));
+        if (d) {
+            d->img = img;
+            d->serial = g_serial_next - 1;
+            d->next = g_deferred;
+            g_deferred = d;
+            return;
+        }
+        ring_wait_all(); /* no memory to remember it: wait, then destroy */
+    }
+    image_destroy_now(img);
+}
+
+static void image_destroy_now(struct vkp_image *img) {
+    if (!img) return;
     if (g_dev) {
         blendp_forget_image(img->image);
         if (img->map) g_vk.UnmapMemory(g_dev, img->mem);
@@ -1503,6 +1641,7 @@ static void device_lost(const char *where) {
     if (g_dev_state == -2) return;
     g_dev_state = -2;
     g_base_black = 0;
+    ring_all_done(); /* nothing will finish any more: do not leave slots busy and every scene skipped */
     vkp_framegen_device_lost();
     droiddeck_log("error", "GPU device lost (VK_ERROR_DEVICE_LOST in %s): the compositor has stopped presenting; "
                "restart the session", where);
@@ -1601,13 +1740,13 @@ static void record_screen_blit(VkCommandBuffer cmd, VkImage src, int src_w, int 
  * resize/rotation, SURFACE_LOST when the window was torn down) - once, so a frame is not lost to
  * a recreate that would have succeeded. Later slots have presents in flight on this swapchain,
  * so they never rebuild; they fail and the frame ends early. 0 on success. */
-static int acquire_image(int k, int first, uint32_t *img, VkResult *ar_out) {
+static int acquire_image(int k, VkSemaphore sem, int first, uint32_t *img, VkResult *ar_out) {
     for (int attempt = 0; ; attempt++) {
         if (!g_swapchain && (!first || swap_init() != 0)) return -1;
         /* A bounded wait: a surface that went away without telling us must not park the
          * compositor thread forever (clients are paced from this thread). */
         const int64_t t_acq = perf_now();
-        VkResult ar = g_vk.AcquireNextImageKHR(g_dev, g_swapchain, 1000000000ULL, g_acqs[k], VK_NULL_HANDLE, img);
+        VkResult ar = g_vk.AcquireNextImageKHR(g_dev, g_swapchain, 1000000000ULL, sem, VK_NULL_HANDLE, img);
         perf_add(&g_perf.acquire_ns, &g_perf.acquire_max_ns, &g_perf.acquires, perf_now() - t_acq);
         if (ar == VK_SUCCESS || ar == VK_SUBOPTIMAL_KHR) { g_acq_stalls = 0; *ar_out = ar; return 0; }
         if (ar == VK_ERROR_DEVICE_LOST) { device_lost("acquire"); return -1; }
@@ -1755,7 +1894,30 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     check_surface_changed(); /* a rotation or a fold the rebind did not cover: rebuild at the new size */
     if (g_dev_state == -2) return -1;
     if (dev_init() != 0 || !g_window || scene_w <= 0 || scene_h <= 0) return -1;
-    if (!gpu_idle()) return -1; /* an earlier submit still owns g_fence / g_cmds[0] */
+
+    /* The frame ring takes a plain scene: nothing but blits of the clients' images into the swapchain image
+     * (no effects chain, frame generation, soft stretch, HDR pass, nor an alpha-blended draw - those keep
+     * per-frame resources of their own and run one at a time, as before). Such a scene is submitted and
+     * presented without waiting for the GPU. */
+    int use_ring = RING_ON() && !g_plain_frame && !hf && !vkp_effects_active() &&
+                   !vkp_framegen_active() && !vkp_soft_stretch_active();
+    for (int i = 0; use_ring && i < n; i++)
+        if (draws[i].blend) use_ring = 0;
+    int slot = -1;
+    if (use_ring) {
+        ring_poll_impl();
+        for (int i = 0; i < VKP_RING && slot < 0; i++) if (!g_rserial[i]) slot = i;
+        if (slot < 0) { /* the caller checks vkp_ring_full() first; this is only a race-free fallback */
+            ring_wait_all();
+            for (int i = 0; i < VKP_RING && slot < 0; i++) if (!g_rserial[i]) slot = i;
+            if (slot < 0) return -1;
+        }
+    } else if (!gpu_idle()) {
+        return -1; /* an earlier submit still owns g_fence / g_cmds[0] (gpu_idle also drains the ring) */
+    }
+    VkSemaphore sem0 = use_ring ? g_racq[slot] : g_acqs[0];
+    VkSemaphore rnd0 = use_ring ? g_rrnd[slot] : g_rnds[0];
+    VkFence fence_use = use_ring ? g_rfence[slot] : g_fence;
 
     /* Frame generation queues several presents per scene frame and needs swapchain images for
      * them: rebuild when that changes (armed, disarmed, another multiplier). */
@@ -1783,7 +1945,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
 
     uint32_t img = 0;
     VkResult ar;
-    if (acquire_image(0, 1, &img, &ar) != 0) return -1;
+    if (acquire_image(0, sem0, 1, &img, &ar) != 0) return -1;
     update_map(scene_w, scene_h);
     /* A new HDR10 swapchain, or a new image description on it: hand the game's metadata over. */
     if (g_swap_is_hdr && hf && hf->color && hf->color->identity != g_swap_md_identity) {
@@ -1828,7 +1990,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     const VkFormat scene_fmt = deep ? FG_HDR_FMT : SCENE_FMT;
     const VkFilter blit_filter = vkp_effects_blit_filter();
 
-    VkCommandBuffer cmd = g_cmds[0];
+    VkCommandBuffer cmd = use_ring ? g_rcmd[slot] : g_cmds[0];
     g_vk.ResetCommandBuffer(cmd, 0);
     VkCommandBufferBeginInfo bi = {.sType = VK_STRUCTURE_TYPE_COMMAND_BUFFER_BEGIN_INFO,
                                    .flags = VK_COMMAND_BUFFER_USAGE_ONE_TIME_SUBMIT_BIT};
@@ -1986,11 +2148,11 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
     const int presents = 1 + ngen;
     int fence_submitted = 0, presented_gen = 0;
     VkResult pr = VK_SUCCESS;
-    g_vk.ResetFences(g_dev, 1, &g_fence);
+    g_vk.ResetFences(g_dev, 1, &fence_use);
     for (int k = 0; k < presents; k++) {
         if (k > 0) {
             VkResult ark;
-            if (acquire_image(k, 0, &img, &ark) != 0) {
+            if (acquire_image(k, g_acqs[k], 0, &img, &ark) != 0) {
                 droiddeck_log("framegen", "present %d/%d: no swapchain image; the frame ends early", k + 1, presents);
                 pr = VK_ERROR_OUT_OF_DATE_KHR;
                 break;
@@ -2005,9 +2167,10 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         const int last = (k + 1 == presents);
         VkPipelineStageFlags wait = VK_PIPELINE_STAGE_TRANSFER_BIT;
         VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO, .waitSemaphoreCount = 1,
-                           .pWaitSemaphores = &g_acqs[k], .pWaitDstStageMask = &wait, .commandBufferCount = 1,
-                           .pCommandBuffers = &g_cmds[k], .signalSemaphoreCount = 1, .pSignalSemaphores = &g_rnds[k]};
-        VkResult qr = g_vk.QueueSubmit(g_queue, 1, &si, last ? g_fence : VK_NULL_HANDLE);
+                           .pWaitSemaphores = k == 0 ? &sem0 : &g_acqs[k], .pWaitDstStageMask = &wait, .commandBufferCount = 1,
+                           .pCommandBuffers = k == 0 ? &cmd : &g_cmds[k], .signalSemaphoreCount = 1,
+                           .pSignalSemaphores = k == 0 ? &rnd0 : &g_rnds[k]};
+        VkResult qr = g_vk.QueueSubmit(g_queue, 1, &si, last ? fence_use : VK_NULL_HANDLE);
         if (qr != VK_SUCCESS) {
             if (qr == VK_ERROR_DEVICE_LOST) device_lost("submit");
             else LOGE("present: submit %d/%d failed (%d)", k + 1, presents, (int)qr);
@@ -2017,7 +2180,7 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         }
         fence_submitted = last;
         VkPresentInfoKHR pi = {.sType = VK_STRUCTURE_TYPE_PRESENT_INFO_KHR, .waitSemaphoreCount = 1,
-                               .pWaitSemaphores = &g_rnds[k], .swapchainCount = 1,
+                               .pWaitSemaphores = k == 0 ? &rnd0 : &g_rnds[k], .swapchainCount = 1,
                                .pSwapchains = &g_swapchain, .pImageIndices = &img};
         const int64_t t_pres = perf_now();
         pr = g_vk.QueuePresentKHR(g_queue, &pi);
@@ -2029,9 +2192,19 @@ static int render_impl(int scene_w, int scene_h, const struct vkp_draw *draws, i
         /* Ended early: an empty submit carrying the fence is ordered after everything queued
          * above, so the wait below still means "this frame's work is done". */
         VkSubmitInfo si = {.sType = VK_STRUCTURE_TYPE_SUBMIT_INFO};
-        g_vk.QueueSubmit(g_queue, 1, &si, g_fence);
+        g_vk.QueueSubmit(g_queue, 1, &si, fence_use);
     }
-    VkResult fr = timed_wait(g_fence, UINT64_MAX);
+    VkResult fr = VK_SUCCESS;
+    if (use_ring) {
+        /* No wait: the slot stays busy until its fence signals (ring_poll_impl). */
+        unsigned depth = 1;
+        for (int i = 0; i < VKP_RING; i++) if (g_rserial[i]) depth++;
+        g_rserial[slot] = g_serial_next++;
+        g_perf.ring_frames++;
+        g_perf.ring_depth_sum += depth;
+    } else {
+        fr = timed_wait(g_fence, UINT64_MAX);
+    }
     if (fg) vkp_framegen_presented(presented_gen);
     if (fr == VK_ERROR_DEVICE_LOST || pr == VK_ERROR_DEVICE_LOST) { device_lost("present"); return -1; }
     if (pr == VK_ERROR_OUT_OF_DATE_KHR || pr == VK_ERROR_SURFACE_LOST_KHR) {

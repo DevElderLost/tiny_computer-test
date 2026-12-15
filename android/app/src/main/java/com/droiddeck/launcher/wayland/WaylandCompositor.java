@@ -276,6 +276,10 @@ public final class WaylandCompositor {
      *  keep being shown until the game has replaced them. */
     public static native void nativeSetZeroCopy(boolean on);
 
+    /** "Sync Present" switch: true = no frame ring (every scene waits for the GPU, one at a time, as before the
+     *  ring existed); false = plain scenes go through the ring. Any thread, any time. */
+    public static native void nativeSetSyncPresent(boolean on);
+
     /** Zero-copy frames the compositor presented in its LAST completed 10 s stats window (the
      *  "| N zero-copy frames" figure of its session-log stats line); 0 while zero-copy is off or
      *  before the first window closes. Read-only, any thread - the in-game drawer polls it. */

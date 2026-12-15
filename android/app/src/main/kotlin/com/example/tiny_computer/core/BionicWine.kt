@@ -308,6 +308,53 @@ object BionicWine {
     }
 
     /**
+     * Sync Present compositor untuk peluncuran ini: [Cfg.bionicWaylandSyncPresent], ditimpa env shortcut
+     * `TINY_BIONIC_SYNCPRESENT=0/1`. true = tanpa frame ring (tiap scene menunggu GPU). Dipanggil DisplayActivity
+     * di setiap peluncuran karena compositor hidup lebih lama dari sesi.
+     */
+    fun waylandSyncPresent(appId: String?): Boolean {
+        val base = Cfg.bionicWaylandSyncPresent
+        val app = appId?.let { DesktopApps.find(it) } ?: return base
+        val opt = envPairs(ShortcutRunner.effectiveEnv(app, ShortcutPrefs.get(appId))).lastOrNull { it.first == "TINY_BIONIC_SYNCPRESENT" }?.second
+        return if (opt != null) opt != "0" else base
+    }
+
+    /**
+     * Sembunyikan shell Wine (explorer.exe: desktop virtual, wallpaper, taskbar) untuk peluncuran ini, seperti Winlator-Ludashi untuk
+     * game dari Shortcut. Tanpa itu scene = desktop virtual (mis. 960x544) dan frame game (960x540 / jendela berbingkai) tidak persis
+     * menutupinya, sehingga zero-copy tidak pernah dipakai. Hanya untuk Wine bionic Wayland langsung; selain itu false (mengembalikan
+     * compositor ke normal). Pengaturan [Cfg.bionicHideShell], ditimpa env shortcut `TINY_BIONIC_HIDESHELL=0/1`.
+     */
+    fun waylandHideShell(ctx: Context, appId: String?): Boolean {
+        if (appId == null || !Cfg.bionicWine || toolDir(ctx) == null) return false
+        val app = DesktopApps.find(appId) ?: return false
+        val s = ShortcutPrefs.get(appId)
+        val w = words(ShortcutRunner.effectiveCommand(app, s))
+        if (w.size < 2 || w[0].substringAfterLast('/') !in WINE_BINS) return false
+        val env = ShortcutRunner.effectiveEnv(app, s)
+        if (effectiveGfx(ctx, env, Launcher.guiStarted || Launcher.appSessionDesktop) != GFX_WAYLAND) return false
+        val opt = envPairs(env).lastOrNull { it.first == "TINY_BIONIC_HIDESHELL" }?.second
+        return if (opt != null) opt != "0" else Cfg.bionicHideShell
+    }
+
+    /** Env DXVK dari pengaturan (seperti DXVKConfigDialog.setEnvVars Winlator-Ludashi): batas FPS, maxFrameLatency, async. */
+    private fun dxvkEnv(): List<Pair<String, String>> {
+        val out = ArrayList<Pair<String, String>>()
+        val conf = ArrayList<String>()
+        val fps = Cfg.bionicDxvkFps
+        if (fps > 0) {
+            out += "DXVK_FRAME_RATE" to fps.toString()
+            conf += "dxgi.maxFrameRate = $fps"
+            conf += "d3d9.maxFrameRate = $fps"
+        }
+        if (Cfg.bionicDxvkLatency1) conf += "dxgi.maxFrameLatency = 1"
+        if (Cfg.bionicDxvkAsync) out += "DXVK_ASYNC" to "1"
+        if (Cfg.bionicDxvkAsyncCache) out += "DXVK_GPLASYNCCACHE" to "1"
+        if (conf.isNotEmpty()) out += "DXVK_CONFIG" to conf.joinToString("; ")
+        return out
+    }
+
+    /**
      * Skrip sh host untuk [appId], atau null bila shortcut ini tidak lewat jalur bionic (saklar mati, paket belum
      * terpasang, atau perintahnya bukan `wine ...`). Dipakai Launcher sebagai pengganti proot aplikasi.
      */
@@ -372,6 +419,7 @@ object BionicWine {
         env += "TINY_BIONIC_GFX" to gfx
         // env shortcut ditambahkan sesudah ini, jadi TINY_BIONIC_FORCESYNC=0/1 di shortcut menimpa pengaturan global
         if (gfx == GFX_WAYLAND) env += "TINY_BIONIC_FORCESYNC" to if (Cfg.bionicWaylandForceSync) "1" else "0"
+        env += dxvkEnv() // sebelum env shortcut: DXVK_FRAME_RATE / DXVK_CONFIG di shortcut menimpa
         env += "TINY_BIONIC_AUDIO" to Cfg.defaultAudioPort.toString()
         env += "TINY_BIONIC_DISPLAY" to ":4"
         if (work.isNotEmpty()) env += "TINY_BIONIC_WORKDIR" to work

@@ -590,6 +590,10 @@ class DisplayActivity : ComponentActivity(), SurfaceHolder.Callback {
         // Efek layar (upscaler, CAS, deband) menahan jalur layer sendiri; set_mode compositor tidak berbuat apa-apa bila nilainya sama.
         val hdrZeroCopy = runCatching { android.system.Os.getenv("DROIDDECK_WAYLAND_HDR") == "1" }.getOrDefault(false)
         WaylandCompositor.nativeSetZeroCopy(hdrZeroCopy || BionicWine.waylandZeroCopy(this, currentApp))
+        // Sync Present: true = tanpa frame ring (tiap scene menunggu GPU). Saklar langsung, dipasang ulang di tiap peluncuran.
+        WaylandCompositor.nativeSetSyncPresent(BionicWine.waylandSyncPresent(currentApp))
+        // Shell Wine disembunyikan: game jadi satu-satunya window, scene = ukuran frame game, dan zero-copy bisa dipakai.
+        runCatching { WaylandCompositor.nativeSetHideShell(BionicWine.waylandHideShell(this, currentApp)) }
         // log sesi compositor (Download/Wayland-logs/wayland-*.log) ikut saklar Pengaturan > Log; dibaca compositor
         // sekali saat dinyalakan, jadi perubahan saklar berlaku mulai peluncuran aplikasi berikutnya
         android.system.Os.setenv("TINY_WAYLAND_LOG", if (Cfg.launchLog) "1" else "0", true)

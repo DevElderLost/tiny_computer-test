@@ -1,7 +1,10 @@
 package com.droiddeck.launcher.wayland
 
 import android.os.Handler
+import android.os.HandlerThread
 import android.os.Looper
+import android.os.Process
+import android.util.Log
 import android.view.Choreographer
 import android.view.Surface
 import com.droiddeck.launcher.session.SessionState
@@ -18,14 +21,26 @@ object CompositorHost {
     @Volatile
     private var vsyncRunning = false
 
-    private val mainHandler = Handler(Looper.getMainLooper())
-
     /**
-     * Choreographer is per-thread, and a callback can only be removed from the one it was posted on:
-     * every post/remove of [vsync] therefore goes through the main thread.
+     * The vsync ticks that pace every scene come from a Choreographer. Choreographer is per-thread, and
+     * on the main thread its callback waits behind everything else the UI does (touch handling, the
+     * input-controls overlay, layout, GC): a tick that reaches the compositor a few ms late presents the
+     * scene a refresh late, and the picture judders although the game itself runs at full speed. The
+     * ticks therefore get a thread of their own at display priority that does nothing else.
+     *
+     * A callback can only be removed from the Choreographer it was posted on, so every post/remove of
+     * [vsync] goes through this thread.
      */
-    private fun onMain(block: () -> Unit) {
-        if (Looper.myLooper() === Looper.getMainLooper()) block() else mainHandler.post(block)
+    private val vsyncThread: HandlerThread by lazy {
+        HandlerThread("wl-vsync", Process.THREAD_PRIORITY_URGENT_DISPLAY).also {
+            it.start()
+            Log.i("CompositorHost", "vsync ticks come from their own thread (wl-vsync), not the UI thread")
+        }
+    }
+    private val vsyncHandler: Handler by lazy { Handler(vsyncThread.looper) }
+
+    private fun onVsyncThread(block: () -> Unit) {
+        if (Looper.myLooper() === vsyncThread.looper) block() else vsyncHandler.post(block)
     }
 
     private val vsync = object : Choreographer.FrameCallback {
@@ -155,7 +170,7 @@ object CompositorHost {
      */
     private fun resumeVsync() {
         vsyncRunning = true
-        onMain {
+        onVsyncThread {
             val c = Choreographer.getInstance()
             c.removeFrameCallback(vsync)
             c.postFrameCallback(vsync)
@@ -164,7 +179,7 @@ object CompositorHost {
 
     private fun pauseVsync() {
         vsyncRunning = false
-        onMain { Choreographer.getInstance().removeFrameCallback(vsync) }
+        onVsyncThread { Choreographer.getInstance().removeFrameCallback(vsync) }
     }
 
     /**

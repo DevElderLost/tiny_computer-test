@@ -252,6 +252,7 @@ struct layer_state {
 struct surface {
     struct wl_resource *resource;
     struct wl_list link;                    /* g_surfaces */
+    int64_t last_commit_ns;                 /* previous new frame this surface committed (pacing line) */
 
     /* Pending state, applied on commit. */
     struct wl_resource *pending_buffer;
@@ -365,7 +366,7 @@ volatile int g_hide_shell;
 /* Experimental layer mode (DROIDDECK_WAYLAND_ZERO_COPY=1 in the container's environment): a single
  * fullscreen window is shown on its own Android layer (sc_layer.c) instead of being blitted into the
  * screen swapchain. Set from the app before the compositor starts; read per frame. */
-volatile int g_zero_copy;
+volatile int g_zero_copy = 1; /* on from launch; the file $XDG_RUNTIME_DIR/no-zero-copy turns it off (A/B) */
 static int g_zero_copy_paused;        /* effects hold the layer path off (render_scene) */
 static int g_zero_copy_fx_skip_said;
 
@@ -394,6 +395,7 @@ struct pending_release {
     struct surface *surface;                /* NULL once the surface is gone */
     int64_t at_ns;
     int64_t since_ns;                       /* when the compositor let go of it (the perf line) */
+    uint64_t need_serial;                   /* a frame on the GPU may still read it: held until this serial is done */
     struct wl_list link;
 };
 static struct wl_list g_pending_releases;
@@ -415,6 +417,40 @@ static struct {
     unsigned releases, releases_held;        /* wl_buffer.release after a replacement; held = 1 ms or more */
     int64_t release_ns, release_max_ns;      /* replaced (or taken off the layer) -> released to the game */
 } g_perf;
+
+/* The `pacing` line (on_stats_timer) and the `hitch` lines: evidence for judder ("frames jumping") that the
+ * averages of the perf line hide. Three suspects are told apart by it:
+ *  - the vsync ticks (UI/Choreographer side): how long after their refresh they reached this thread, and
+ *    how many refreshes went by with no tick at all;
+ *  - this thread: scenes that took longer than a refresh, and the gap between consecutive scenes in refreshes
+ *    (a steady game shows one number; a mix of 1 and 2 is the judder);
+ *  - the game: the spread of the interval between its own frame commits (steady commits + uneven scenes =
+ *    the compositor's fault, uneven commits = the game's). Compositor thread only. */
+static struct {
+    unsigned ticks;                          /* ticks that carried a usable frame time */
+    int64_t lat_sum, lat_max;                /* tick reached this thread: now - its vsync time */
+    unsigned late4, late8;                   /* ... more than 4 ms / 8 ms after it */
+    unsigned missed;                         /* refreshes that went by with no tick */
+    int64_t gap_max;                         /* longest tick-to-tick gap */
+    unsigned scene_gap[4];                   /* scene-to-scene gap in refreshes: 1, 2, 3, 4 or more */
+    unsigned overruns;                       /* scenes that took longer than a refresh */
+    unsigned commits;                        /* new game frames committed */
+    double cdt_sum, cdt_sq;                  /* commit interval, ms: sum, sum of squares */
+    int64_t cdt_max;
+    unsigned cslow;                          /* commit intervals over 1.5x their running average */
+    unsigned hitches_logged;                 /* hitch lines in this 10 s window (capped) */
+} g_pace;
+static int64_t g_pace_prev_frame_ns;         /* previous tick's vsync time (survives the 10 s reset) */
+static int64_t g_pace_prev_scene_ns;         /* vsync time of the previous scene's tick */
+static double g_pace_cdt_avg_ms;             /* running average of the commit interval */
+#define PACE_HITCH_CAP 10
+/* Square root by Newton's method: the pacing line needs one standard deviation, not a dependency on libm. */
+static double pace_sqrt(double v) {
+    if (v <= 0.0) return 0.0;
+    double x = v > 1.0 ? v : 1.0;
+    for (int i = 0; i < 40; i++) x = 0.5 * (x + v / x);
+    return x;
+}
 
 static void schedule_render(void);
 
@@ -459,8 +495,13 @@ static void arm_release_timer(void) {
     struct pending_release *pr;
     int64_t earliest = 0;
     if (g_release_timer_fd < 0) return;
-    wl_list_for_each(pr, &g_pending_releases, link)
-        if (!earliest || pr->at_ns < earliest) earliest = pr->at_ns;
+    const uint64_t done = vkp_serial_done();
+    const int64_t soon = now_ns() + 1000000; /* a buffer the GPU may still read: look again in 1 ms */
+    wl_list_for_each(pr, &g_pending_releases, link) {
+        int64_t at = pr->at_ns;
+        if (pr->need_serial > done && at < soon) at = soon;
+        if (!earliest || at < earliest) earliest = at;
+    }
     struct itimerspec its = {0};
     if (earliest) { its.it_value.tv_sec = earliest / 1000000000LL; its.it_value.tv_nsec = earliest % 1000000000LL; }
     timerfd_settime(g_release_timer_fd, TFD_TIMER_ABSTIME, &its, NULL);
@@ -471,8 +512,10 @@ static int on_release_timer(int fd, uint32_t mask, void *data) {
     uint64_t expirations;
     int64_t now = now_ns() + 300000; /* anything due within 0.3 ms goes now */
     if (read(fd, &expirations, sizeof(expirations)) < 0 && errno != EAGAIN) return 0;
+    vkp_ring_poll();
+    const uint64_t done = vkp_serial_done();
     wl_list_for_each_safe(pr, tmp, &g_pending_releases, link) {
-        if (pr->at_ns <= now) {
+        if (pr->at_ns <= now && pr->need_serial <= done) {
             wl_buffer_send_release(pr->buffer);
             perf_note_release(pr->since_ns);
             pending_release_free(pr);
@@ -515,6 +558,7 @@ static void release_buffer(struct surface *s, struct wl_resource *buffer, int64_
     pr->surface = s;
     pr->at_ns = at;
     pr->since_ns = since_ns;
+    pr->need_serial = vkp_serial_submitted(); /* the frames on the GPU now may be reading this buffer */
     pr->destroy.notify = on_pending_release_buffer_destroyed;
     wl_resource_add_destroy_listener(buffer, &pr->destroy);
     wl_list_insert(g_pending_releases.prev, &pr->link);
@@ -563,12 +607,23 @@ static int g_cursor_w, g_cursor_h;           /* 0 = nothing to draw */
 static int g_cursor_hidden = 1;              /* the client asked for no pointer */
 static int g_cursor_serial;                  /* bumped on every change; the app polls it */
 static int g_cursor_decided;                 /* the client has said show or hide at least once */
+static int g_cursor_default;                 /* no client owns the pointer image now: the app draws its own arrow */
 
 /* The last image again, after a hide: the same surface set as the pointer once more with nothing
  * newly committed to it (wlroots re-sets its cursor surface each time the pointer enters). */
 static void cursor_publish_shown(void) {
     pthread_mutex_lock(&g_cursor_lock);
-    if (g_cursor_w > 0) { g_cursor_hidden = 0; g_cursor_serial++; }  /* serial: the hotspot may be new */
+    if (g_cursor_w > 0) { g_cursor_hidden = 0; g_cursor_default = 0; g_cursor_serial++; }  /* serial: the hotspot may be new */
+    pthread_mutex_unlock(&g_cursor_lock);
+}
+
+/* Nobody owns the pointer image: the pointer left every window (empty desktop), or it just entered a window
+ * whose client has not said what it wants yet. The app then draws its own arrow (snapshot serial 0) instead of
+ * the last image another window set: a resize arrow from the bottom border of a window used to stay on
+ * screen over the empty desktop and the taskbar. Compositor thread. */
+static void cursor_publish_default(void) {
+    pthread_mutex_lock(&g_cursor_lock);
+    if (!g_cursor_default) { g_cursor_default = 1; g_cursor_serial++; }
     pthread_mutex_unlock(&g_cursor_lock);
 }
 
@@ -576,7 +631,8 @@ static void cursor_publish_hidden(void) {
     pthread_mutex_lock(&g_cursor_lock);
     /* The first hide bumps the serial too: serial 0 must mean "the client has not said anything yet",
      * so the app can tell a pointer nobody asked for from one a game deliberately hid. */
-    if (!g_cursor_hidden || !g_cursor_decided) { g_cursor_hidden = 1; g_cursor_serial++; }
+    if (!g_cursor_hidden || !g_cursor_decided || g_cursor_default) { g_cursor_hidden = 1; g_cursor_serial++; }
+    g_cursor_default = 0;
     g_cursor_decided = 1;
     pthread_mutex_unlock(&g_cursor_lock);
 }
@@ -589,6 +645,7 @@ static void cursor_publish_pixels(const uint8_t *src, int w, int h, size_t strid
     g_cursor_w = w; g_cursor_h = h;
     g_cursor_hx = hx; g_cursor_hy = hy;
     g_cursor_hidden = 0;
+    g_cursor_default = 0;
     g_cursor_serial++;
     pthread_mutex_unlock(&g_cursor_lock);
 }
@@ -617,12 +674,13 @@ int droiddeck_cursor_serial(void) {
 int droiddeck_cursor_snapshot(int *out, int cap) {
     int n = 0;
     pthread_mutex_lock(&g_cursor_lock);
-    int need = 6 + (g_cursor_hidden ? 0 : g_cursor_w * g_cursor_h);
+    int need = 6 + ((g_cursor_hidden || g_cursor_default) ? 0 : g_cursor_w * g_cursor_h);
     if (cap >= need) {
-        out[0] = g_cursor_serial; out[1] = g_cursor_hidden;
+        /* serial 0 = "no client has set a pointer image": the app draws its own arrow */
+        out[0] = g_cursor_default ? 0 : g_cursor_serial; out[1] = g_cursor_default ? 0 : g_cursor_hidden;
         out[2] = g_cursor_w; out[3] = g_cursor_h;
         out[4] = g_cursor_hx; out[5] = g_cursor_hy;
-        if (!g_cursor_hidden)
+        if (!g_cursor_hidden && !g_cursor_default)
             memcpy(out + 6, g_cursor_px, (size_t)g_cursor_w * g_cursor_h * 4);
         n = need;
     }
@@ -714,6 +772,8 @@ static void apply_zorder(void) {
 }
 
 static void layout_toplevels(void);
+static int surface_is_taskbar(const struct surface *s);
+static void stack_taskbar(void);
 
 static void map_toplevel(struct surface *s) {
     int w, h;
@@ -732,13 +792,15 @@ static void map_toplevel(struct surface *s) {
         char name[160];
         describe(s, name, sizeof(name));
         droiddeck_log("window", "placed %s at %d,%d (%s)", name, s->x, s->y,
-                   s->tl_parent && s->tl_parent->mapped ? "centered on its parent window" : "centered on the screen");
+                   surface_is_taskbar(s) ? "taskbar docked at the bottom of the screen"
+                   : s->tl_parent && s->tl_parent->mapped ? "centered on its parent window" : "centered on the screen");
     }
     /* Without a Wine desktop the clients are whole programs (the Linux desktop, a gamescope a
      * program on it started over it): a window that opens on top takes the keys too, as it would
      * on any desktop, rather than the one clicked last that is now underneath it. */
     if (!g_desktop && !s->xdg_popup) g_key_target = s;  /* a menu keeps the keys with its window */
     apply_zorder();
+    stack_taskbar();
 }
 
 static void unmap_toplevel(struct surface *s) {
@@ -905,7 +967,23 @@ static void take_dmabuf(struct surface *s, struct dmabuf_buffer *b, struct wl_re
     s->buf_h = b->height;
     s->buf_alpha = (b->format & 0xff) == 'A';
     s->has_content = b->img != NULL;
-    if (!repeat) g_stat_dmabuf++;
+    if (!repeat) {
+        g_stat_dmabuf++;
+        const int64_t cn = now_ns();
+        if (s->last_commit_ns) {
+            const int64_t dt = cn - s->last_commit_ns;
+            if (dt > 0 && dt < 1000000000LL) { /* a pause longer than a second is not cadence */
+                const double ms = (double)dt / 1e6;
+                g_pace.commits++;
+                g_pace.cdt_sum += ms;
+                g_pace.cdt_sq += ms * ms;
+                if (dt > g_pace.cdt_max) g_pace.cdt_max = dt;
+                if (g_pace_cdt_avg_ms > 0.0 && ms > g_pace_cdt_avg_ms * 1.5) g_pace.cslow++;
+                g_pace_cdt_avg_ms = g_pace_cdt_avg_ms > 0.0 ? g_pace_cdt_avg_ms * 0.9 + ms * 0.1 : ms;
+            }
+        }
+        s->last_commit_ns = cn;
+    }
     const int announced_now = !s->announced_vulkan;
     if (!s->announced_vulkan) {
         char name[160];
@@ -1188,6 +1266,25 @@ static void surface_hold_idle(struct surface *s, struct wl_resource *buffer) {
     struct wl_shm_buffer *shm = db ? NULL : wl_shm_buffer_get(buffer);
     int64_t px = db ? (int64_t)db->width * db->height
                : shm ? (int64_t)wl_shm_buffer_get_width(shm) * wl_shm_buffer_get_height(shm) : 0;
+    if (px > CURSOR_MAX_PX && db) {
+        /* A GPU frame (not a pointer image) committed on a surface that has no role: Wine's client surface
+         * after its parent window surface was destroyed or its wl_subsurface detached. It is never drawn, and
+         * handing the buffer straight back gave the game no back-pressure at all: its acquire never waited,
+         * its FPS counter ran to tens of thousands and the GPU queue grew without bound (memory climbed
+         * until the compositor's own fences starved: "Throttling EGL Production: fence ... didn't signal in
+         * 3000 ms"). Give it back on the same cadence as a drawn surface: one buffer per refresh, and not
+         * before the GPU frames submitted so far are done (release_buffer). */
+        static const struct surface *s_logged;
+        if (s_logged != s) {
+            char name[160];
+            s_logged = s;
+            describe(s, name, sizeof(name));
+            droiddeck_log("vulkan", "%s commits %dx%d GPU frames on a surface without a role: not drawn, buffers "
+                       "given back paced to the refresh", name, db->width, db->height);
+        }
+        release_buffer(s, buffer, now_ns());
+        return;
+    }
     if (px <= 0 || px > CURSOR_MAX_PX) { wl_buffer_send_release(buffer); return; }
     s->idle_buffer = buffer;
     s->idle_buffer_destroy.notify = on_idle_buffer_destroyed;
@@ -2177,7 +2274,73 @@ static void add_tree(struct draw_list *dl, struct surface *s, int ox, int oy, in
         if (!c->below_parent) add_tree(dl, c, ox + c->sub_x, oy + c->sub_y, depth + 1);
 }
 
-/* Scene size: the desktop's, or without one the largest window's (a single
+/* Wine's shell (explorer.exe) is connected: this is a Winlator session, where Wine's screen is the
+ * output (wl_output / xdg_output say so) and the windows are Wine windows. */
+static int wine_shell_connected(void) {
+    for (struct client_info *ci = g_clients; ci; ci = ci->next)
+        if (!strcmp(ci->name, "explorer.exe")) return 1;
+    return 0;
+}
+
+/* Wine's taskbar (the "start" bar). winewayland has no desktop protocol here (g_desktop is NULL), so the
+ * compositor never learns where Wine put it (bottom of the screen) and used to center it like any other
+ * window, i.e. under the first program window, which made the taskbar and the start button vanish.
+ * It is explorer.exe's own toplevel, about as wide as the screen and a few dozen pixels tall. */
+static int surface_is_taskbar(const struct surface *s) {
+    int w, h, ow;
+    if (g_desktop || !s->mapped || s->xdg_popup || s->fullscreen || s->tl_parent) return 0;
+    if (strcmp(client_name(wl_resource_get_client(s->resource)), "explorer.exe")) return 0;
+    surface_size(s, &w, &h);
+    ow = g_output_w > 0 ? g_output_w : g_scene_w;
+    return h > 0 && h <= 80 && ow > 0 && (long long)w * 10 >= (long long)ow * 9;
+}
+
+/* Height of the taskbar when there is one (the strip programs should not be centered under). */
+static int taskbar_height(void) {
+    struct surface *s;
+    wl_list_for_each(s, &g_toplevels, toplevel_link) {
+        if (surface_is_taskbar(s)) {
+            int w, h;
+            surface_size(s, &w, &h);
+            return h;
+        }
+    }
+    return 0;
+}
+
+static void scene_size(int *w, int *h);
+
+/* Keep the taskbar above every window and dialog (Wine's taskbar is topmost), but below the menus (the
+ * start menu is a popup of it) and below a window that fills the whole screen (a game): clicking a window
+ * used to raise it over the taskbar. Cheap, and called after every change of the stacking order. */
+static void stack_taskbar(void) {
+    struct surface *s, *t = NULL, *top = NULL;
+    struct wl_list *pos;
+    int W, H, w, h;
+    if (g_desktop) return;
+    wl_list_for_each(s, &g_toplevels, toplevel_link)
+        if (surface_is_taskbar(s)) { t = s; break; }
+    if (!t) return;
+    wl_list_for_each_reverse(s, &g_toplevels, toplevel_link)
+        if (s != t && s->mapped && !s->xdg_popup) { top = s; break; }
+    if (top) {
+        scene_size(&W, &H);
+        surface_size(top, &w, &h);
+        if (top->fullscreen || (w >= W && h >= H)) return; /* a game on the whole screen covers it */
+    }
+    pos = g_toplevels.prev;
+    while (pos != &g_toplevels) {
+        struct surface *p = wl_container_of(pos, p, toplevel_link);
+        if (!p->xdg_popup) break;
+        pos = pos->prev;
+    }
+    if (pos == &t->toplevel_link) return;
+    wl_list_remove(&t->toplevel_link);
+    wl_list_insert(pos, &t->toplevel_link);
+}
+
+/* Scene size: the desktop's. Without one: in a Wine session the output's (Wine's screen), so the picture
+ * stays at 1:1 whichever program window opens or closes; otherwise the largest window's (a single
  * fullscreen game then fills the screen exactly as before). */
 static void scene_size(int *w, int *h) {
     struct surface *s;
@@ -2195,6 +2358,25 @@ static void scene_size(int *w, int *h) {
         int sw, sh;
         surface_size(s, &sw, &sh);
         if ((long long)sw * sh > best) { best = (long long)sw * sh; *w = sw; *h = sh; }
+    }
+    if (g_output_w > 0 && g_output_h > 0 && wine_shell_connected()) {
+        /* Wine laid its screen out at the output's size: showing the largest window instead scaled the whole
+         * screen to it (a 1024x576 file manager came out 1.25x too big, the taskbar was pushed off the
+         * picture) and rescaled it every time a bigger or smaller window came and went, which flickered.
+         * Only a fullscreen window larger than Wine's mode may grow the scene. An ordinary Wine window taller
+         * or wider than the screen (a launcher dialog 723x644 at 119,-50 on a 960x544 screen, a game window
+         * with its frame 968x556) is clipped like on Windows: growing the scene for it shrank the whole picture
+         * and lifted the taskbar off the bottom of the screen. */
+        *w = g_output_w;
+        *h = g_output_h;
+        wl_list_for_each(s, &g_toplevels, toplevel_link) {
+            int sw, sh;
+            if (!s->mapped || !s->fullscreen || s->xdg_popup) continue;
+            surface_size(s, &sw, &sh);
+            if (sw > *w) *w = sw;
+            if (sh > *h) *h = sh;
+        }
+        return;
     }
     if (*w <= 0 || *h <= 0) {
         /* No window for a moment (a program unmaps one window and maps the next, e.g. a file dialog
@@ -2215,15 +2397,21 @@ static void layout_toplevels(void) {
     int W, H;
     if (g_desktop) return;
     scene_size(&W, &H);
+    const int tb_h = taskbar_height(); /* programs are centered above the taskbar, like Wine's work area */
     for (int pass = 0; pass < 2; pass++) { /* a dialog listed before its parent is settled on the second pass */
         wl_list_for_each(s, &g_toplevels, toplevel_link) {
-            int w, h, x, y;
+            int w, h, x, y, WH = H - tb_h;
             if (s->xdg_popup || s->hwnd || s->fullscreen) continue;
             if (s->placed && !s->auto_pos) continue;
             surface_size(s, &w, &h);
+            if (WH < h) WH = H; /* taller than the work area: the whole screen, as before */
             x = (W - w) / 2;
-            y = (H - h) / 2;
-            if (s->tl_parent && s->tl_parent != s && s->tl_parent->mapped) {
+            y = (WH - h) / 2;
+            if (surface_is_taskbar(s)) {
+                x = (W - w) / 2;
+                y = H - h; /* docked at the bottom, where Wine drew it */
+                WH = H;
+            } else if (s->tl_parent && s->tl_parent != s && s->tl_parent->mapped) {
                 const struct surface *p = s->tl_parent;
                 int pw, ph;
                 surface_size(p, &pw, &ph);
@@ -2231,7 +2419,7 @@ static void layout_toplevels(void) {
                 y = (p->placed ? p->y : 0) + (ph - h) / 2;
             }
             if (x + w > W) x = W - w;
-            if (y + h > H) y = H - h;
+            if (y + h > WH) y = WH - h;
             if (x < 0) x = 0;
             if (y < 0) y = 0;
             s->x = x;
@@ -2740,6 +2928,110 @@ static void hdr_count_copied(const struct draw_list *dl, const char *reason) {
     }
 }
 
+/* ---- the Wine desktop's wallpaper
+ * In the Wayland session explorer's desktop window never gets a surface (winewayland does not manage the
+ * desktop window and nothing calls banner_desktop_v1.set_desktop), so whatever Wine paints on it - the wallpaper
+ * Winlator sets - is never shown and the area behind the windows was plain black. The app writes the very same
+ * picture to <imagefs>/home/xuser/.cache/wallpaper.bmp (a 32-bit BMP, or a 1x1 one for a plain colour): it is
+ * drawn here, under every window, until a real desktop surface exists. */
+static struct vkp_image *g_wp_img;
+static time_t g_wp_mtime;
+static int64_t g_wp_next_check_ns;
+
+static void wallpaper_path(char *out, size_t n) {
+    const char *env = getenv("DROIDDECK_WALLPAPER");
+    const char *rt = getenv("XDG_RUNTIME_DIR");
+    out[0] = 0;
+    if (env && *env) { snprintf(out, n, "%s", env); return; }
+    if (rt && *rt) snprintf(out, n, "%s/../../home/xuser/.cache/wallpaper.bmp", rt); /* <imagefs>/usr/tmp */
+}
+
+static uint32_t le32(const uint8_t *p) { return p[0] | (p[1] << 8) | (p[2] << 16) | ((uint32_t)p[3] << 24); }
+
+/* A BMP (24 or 32 bits, uncompressed, bottom-up or top-down) as an image the scene can draw. */
+static struct vkp_image *wallpaper_load(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) return NULL;
+    fseek(f, 0, SEEK_END);
+    long len = ftell(f);
+    fseek(f, 0, SEEK_SET);
+    if (len < 54 || len > (64L << 20)) { fclose(f); return NULL; }
+    uint8_t *buf = malloc((size_t)len);
+    if (!buf || fread(buf, 1, (size_t)len, f) != (size_t)len) { free(buf); fclose(f); return NULL; }
+    fclose(f);
+
+    struct vkp_image *img = NULL;
+    uint32_t off = le32(buf + 10), hdr = le32(buf + 14);
+    int32_t w = (int32_t)le32(buf + 18), h = (int32_t)le32(buf + 22);
+    int bpp = buf[28] | (buf[29] << 8);
+    uint32_t comp = le32(buf + 30);
+    int top_down = h < 0;
+    if (top_down) h = -h;
+    if (buf[0] != 'B' || buf[1] != 'M' || hdr < 40 || w <= 0 || h <= 0 || w > 8192 || h > 8192 ||
+        (bpp != 24 && bpp != 32) || (comp != 0 && comp != 3)) goto out;
+    size_t row = ((size_t)w * (bpp / 8) + 3) & ~(size_t)3;
+    if ((size_t)off + row * (size_t)h > (size_t)len) goto out;
+    uint32_t *px = malloc((size_t)w * h * 4);
+    if (!px) goto out;
+    for (int y = 0; y < h; y++) {
+        const uint8_t *src = buf + off + row * (size_t)(top_down ? y : h - 1 - y);
+        uint32_t *dst = px + (size_t)y * w;
+        for (int x = 0; x < w; x++, src += bpp / 8)
+            dst[x] = 0xFF000000u | ((uint32_t)src[2] << 16) | ((uint32_t)src[1] << 8) | src[0]; /* B8G8R8A8 */
+    }
+    img = vkp_image_create_shm(w, h);
+    if (img) vkp_image_upload_shm(img, px, w * 4);
+    free(px);
+out:
+    free(buf);
+    return img;
+}
+
+/* The wallpaper image, loaded on first use and again when the file changes (checked every 2 s). */
+static struct vkp_image *wallpaper_current(void) {
+    const int64_t now = now_ns();
+    char path[512];
+    struct stat st;
+    if (now < g_wp_next_check_ns) return g_wp_img;
+    g_wp_next_check_ns = now + 2000000000LL;
+    if (vkp_ready() != 0) { g_wp_next_check_ns = 0; return g_wp_img; }
+    wallpaper_path(path, sizeof(path));
+    if (!path[0] || stat(path, &st) != 0) return g_wp_img;
+    if (g_wp_img && st.st_mtime == g_wp_mtime) return g_wp_img;
+    struct vkp_image *img = wallpaper_load(path);
+    g_wp_mtime = st.st_mtime;
+    if (img) {
+        if (g_wp_img) vkp_image_destroy(g_wp_img);
+        g_wp_img = img;
+        droiddeck_log("desktop", "wallpaper %dx%d from %s", vkp_image_width(img), vkp_image_height(img), path);
+    } else {
+        droiddeck_log("desktop", "wallpaper %s could not be read: the area behind the windows stays black", path);
+    }
+    return g_wp_img;
+}
+
+/* Under every draw of the scene, stretched over it - unless a window already covers the whole scene (a game),
+ * which keeps its own paths (zero-copy layer, effects) exactly as they were. */
+static void scene_add_wallpaper(struct draw_list *dl, int w, int h) {
+    struct vkp_image *wp;
+    if (g_desktop || g_hide_shell || w <= 0 || h <= 0 || !wine_shell_connected()) return;
+    if (!(wp = wallpaper_current())) return;
+    for (int i = 0; i < dl->n; i++) {
+        const struct vkp_draw *d = &dl->d[i];
+        if (!d->blend && d->dx <= 0 && d->dy <= 0 && d->dx + d->dw >= w && d->dy + d->dh >= h) return;
+    }
+    if (dl->n == dl->cap) {
+        int cap = dl->cap ? dl->cap * 2 : 32;
+        struct vkp_draw *d = realloc(dl->d, (size_t)cap * sizeof(*d));
+        if (!d) return;
+        dl->d = d;
+        dl->cap = cap;
+    }
+    memmove(dl->d + 1, dl->d, (size_t)dl->n * sizeof(*dl->d));
+    dl->d[0] = (struct vkp_draw){wp, 0, 0, (float)vkp_image_width(wp), (float)vkp_image_height(wp), 0, 0, w, h, 0};
+    dl->n++;
+}
+
 /* How long an empty scene keeps the previous picture on screen (see render_scene). */
 #define BLANK_SCENE_GRACE_NS 300000000LL
 
@@ -2747,6 +3039,13 @@ static void render_scene(void) {
     struct draw_list dl = {0};
     struct surface *s;
     int w, h;
+    /* Every ring slot is still on the GPU (it is shared with the game): draw nothing now and look again on
+     * the next tick - the compositor thread keeps serving clients, input and ticks instead of waiting. */
+    if (vkp_ring_full()) {
+        g_dirty = 1;
+        schedule_render();
+        return;
+    }
     const int64_t t_scene = now_ns();
     int copy = 0; /* this scene went through the screen swapchain (the perf line's "copy") */
 
@@ -2756,6 +3055,7 @@ static void render_scene(void) {
     wl_list_for_each(s, &g_surfaces, link) s->drawn = 0;
     scene_size(&w, &h);
     layout_toplevels();
+    stack_taskbar();
     if (w != g_scene_w || h != g_scene_h) {
         if (g_desktop) droiddeck_log("desktop", "size %dx%d", w, h);
         else droiddeck_log("desktop", "no desktop: showing %dx%d (largest window)", w, h);
@@ -2791,6 +3091,8 @@ static void render_scene(void) {
             return;
         }
     }
+
+    scene_add_wallpaper(&dl, w, h);
 
     int rendered = 0;
     /* Soft Stretch memakai compositor pass seperti efek layar: layer zero-copy tidak bisa melebarkan non-linear. */
@@ -2945,6 +3247,16 @@ static void render_scene(void) {
     if (rendered) {
         int64_t t = presented_ns(t_scene);
         g_stat_frames++;
+        /* Gap to the previous scene in refreshes, only for scenes a tick started (not timer renders). */
+        if (g_tick_vsync_ns && t_scene - g_last_vsync_ns < (int64_t)nominal_refresh_ns()) {
+            if (g_pace_prev_scene_ns && g_tick_vsync_ns > g_pace_prev_scene_ns) {
+                const int64_t refresh = (int64_t)nominal_refresh_ns();
+                int64_t k = (g_tick_vsync_ns - g_pace_prev_scene_ns + refresh / 2) / refresh;
+                if (k < 1) k = 1;
+                g_pace.scene_gap[k > 4 ? 3 : (int)k - 1]++;
+            }
+            g_pace_prev_scene_ns = g_tick_vsync_ns;
+        }
         /* A surface outside the scene (role-less, not placed yet, a hidden helper window such
          * as wined3d's device window) was not shown, so its feedback is discarded rather than
          * left pending: a FIFO present waits on it, and a client blocked there never commits
@@ -2970,6 +3282,15 @@ static void render_scene(void) {
     const int64_t scene_ns = now_ns() - t_scene;
     g_perf.scene_ns += scene_ns;
     if (scene_ns > g_perf.scene_max_ns) g_perf.scene_max_ns = scene_ns;
+    if (scene_ns > (int64_t)nominal_refresh_ns()) {
+        g_pace.overruns++;
+        if (g_pace.hitches_logged < PACE_HITCH_CAP) {
+            g_pace.hitches_logged++;
+            droiddeck_log("hitch", "a scene took %.1f ms to draw and present (a refresh is %.1f ms): "
+                       "the compositor thread, the GPU or the swapchain made a refresh late",
+                       (double)scene_ns / 1e6, (double)nominal_refresh_ns() / 1e6);
+        }
+    }
 }
 
 static int on_fallback_timer(void *data) {
@@ -3010,6 +3331,27 @@ static void on_vsync(int64_t frame_time_ns) {
     if (frame_time_ns && frame_time_ns == g_tick_vsync_ns) return;
     int64_t now = now_ns();
     g_perf.ticks++;
+    if (frame_time_ns > 0 && now - frame_time_ns >= 0 && now - frame_time_ns < 1000000000LL) {
+        const int64_t lat = now - frame_time_ns;
+        const int64_t refresh = (int64_t)nominal_refresh_ns();
+        g_pace.ticks++;
+        g_pace.lat_sum += lat;
+        if (lat > g_pace.lat_max) g_pace.lat_max = lat;
+        if (lat > 4000000LL) g_pace.late4++;
+        if (lat > 8000000LL) g_pace.late8++;
+        if (g_pace_prev_frame_ns && frame_time_ns > g_pace_prev_frame_ns) {
+            const int64_t gap = frame_time_ns - g_pace_prev_frame_ns;
+            if (gap > g_pace.gap_max) g_pace.gap_max = gap;
+            if (gap * 2 > refresh * 3 && gap < 1000000000LL) /* more than 1.5 refreshes */
+                g_pace.missed += (unsigned)((gap + refresh / 2) / refresh) - 1;
+        }
+        g_pace_prev_frame_ns = frame_time_ns;
+        if ((lat > 6000000LL) && g_pace.hitches_logged < PACE_HITCH_CAP) {
+            g_pace.hitches_logged++;
+            droiddeck_log("hitch", "a vsync tick reached the compositor %.1f ms after its refresh (refresh %.1f ms): "
+                       "the UI/Choreographer thread or this thread was busy", (double)lat / 1e6, (double)refresh / 1e6);
+        }
+    }
     if (g_last_vsync_ns) {
         int64_t d = now - g_last_vsync_ns;
         if (d > 3000000LL && d < 40000000LL) g_refresh_ns = (g_refresh_ns * 7 + d) / 8;
@@ -3059,7 +3401,10 @@ static void pointer_set_cursor(struct wl_client *c, struct wl_resource *r, uint3
         if (g_cursor_surface && wl_resource_get_client(g_cursor_surface->resource) == c)
             g_cursor_surface->role = ROLE_NONE;
         g_cursor_surface = NULL;
-        cursor_publish_hidden();
+        /* Wine's shell (taskbar, start menu) is never a game that wants no pointer: its thread has a NULL cursor
+         * until it sets one, and hiding it made the pointer vanish over the start button. Show the arrow. */
+        if (!strcmp(client_name(c), "explorer.exe")) cursor_publish_default();
+        else cursor_publish_hidden();
         return;
     }
     struct surface *s = wl_resource_get_user_data(surface);
@@ -3204,6 +3549,7 @@ static void raise_toplevel(struct surface *s, int depth) {
     wl_list_for_each(o, &g_toplevels, toplevel_link)
         if (o != s && o->tl_parent == s && n < 16) kids[n++] = o;
     for (int i = 0; i < n; i++) raise_toplevel(kids[i], depth + 1);
+    if (depth == 0) stack_taskbar(); /* the raised window and its dialogs stay under the taskbar */
 }
 
 /* What the pointer or a finger is over without a Wine desktop: top and overlay layer surfaces, then
@@ -3232,7 +3578,14 @@ static void pointer_focus(struct wl_resource *target, wl_fixed_t fx, wl_fixed_t 
         wl_pointer_send_enter(sp->ptr, wl_display_next_serial(g_display), target, fx, fy);
         entered = 1;
     }
-    if (entered) constraints_focus_entered(target, client);
+    if (entered) {
+        /* A new window under the pointer: the previous window's image (a resize arrow, an I-beam, a hidden
+         * pointer) must not follow it. The client sets its own right after the enter; until then the app's
+         * arrow is shown. */
+        g_cursor_surface = NULL;
+        cursor_publish_default();
+        constraints_focus_entered(target, client);
+    }
 }
 
 static void keyboard_focus(struct wl_resource *target) {
@@ -3667,12 +4020,16 @@ static void pointer_unfocus(void) {
             wl_pointer_send_frame(g_ptrs[i].ptr);
         g_ptrs[i].focus = NULL;
     }
+    /* Nobody owns the pointer image now: the app's arrow, not the image of the window the pointer left
+     * (the resize arrow of a window's bottom border stayed over the empty desktop and the taskbar). */
+    g_cursor_surface = NULL;
+    cursor_publish_default();
 }
 
 static void drag_begin(struct surface *s, int resizing, uint32_t edges) {
     /* Only for the window the button went down on, and not under a lock or confine. */
     if (g_desktop || g_active_constraint || g_drag.s || !g_grab || g_grab != s || !s->mapped ||
-        s->role != ROLE_TOPLEVEL || s->fullscreen)
+        s->role != ROLE_TOPLEVEL || s->fullscreen || surface_is_taskbar(s))
         return;
     surface_size(s, &g_drag.w, &g_drag.h);
     g_drag.s = s;
@@ -3700,10 +4057,23 @@ static void drag_update(void) {
     if (!g_drag.resizing) {
         const int keep = 48;               /* the title bar stays reachable */
         int nx = g_drag.x + (int)dx, ny = g_drag.y + (int)dy;
-        if (nx > W - keep) nx = W - keep;
-        if (nx < keep - g_drag.w) nx = keep - g_drag.w;
-        if (ny > H - keep) ny = H - keep;
-        if (ny < 0) ny = 0;
+        if (g_output_w > 0 && wine_shell_connected()) {
+            /* Wine's screen is the size Winlator set: a window stays inside it (above the taskbar), it can't
+             * be dragged out of the picture where Wine can't reach it. A window larger than the screen can
+             * still slide until its far edge lines up. */
+            int WH = H - taskbar_height();
+            int minx = g_drag.w < W ? 0 : W - g_drag.w, maxx = g_drag.w < W ? W - g_drag.w : 0;
+            int miny = g_drag.h < WH ? 0 : WH - g_drag.h, maxy = g_drag.h < WH ? WH - g_drag.h : 0;
+            if (nx > maxx) nx = maxx;
+            if (nx < minx) nx = minx;
+            if (ny > maxy) ny = maxy;
+            if (ny < miny) ny = miny;
+        } else {
+            if (nx > W - keep) nx = W - keep;
+            if (nx < keep - g_drag.w) nx = keep - g_drag.w;
+            if (ny > H - keep) ny = H - keep;
+            if (ny < 0) ny = 0;
+        }
         if (nx != s->x || ny != s->y) {
             s->x = nx;
             s->y = ny;
@@ -3721,6 +4091,14 @@ static void drag_update(void) {
     if (nh < minh) nh = minh;
     if (s->max_w > 0 && nw > s->max_w) nw = s->max_w;
     if (s->max_h > 0 && nh > s->max_h) nh = s->max_h;
+    if (g_output_w > 0 && wine_shell_connected()) {
+        /* Keep the dragged edge inside Wine's screen too (never below the minimum size). */
+        int WH = H - taskbar_height(), lim;
+        if (g_drag.edges & 8) { lim = W - g_drag.x;  if (nw > lim && lim >= minw) nw = lim; }
+        if (g_drag.edges & 4) { lim = g_drag.x + g_drag.w; if (nw > lim && lim >= minw) nw = lim; }
+        if (g_drag.edges & 2) { lim = WH - g_drag.y; if (nh > lim && lim >= minh) nh = lim; }
+        if (g_drag.edges & 1) { lim = g_drag.y + g_drag.h; if (nh > lim && lim >= minh) nh = lim; }
+    }
     /* The edge opposite the one dragged stays where it was. */
     s->x = g_drag.x + ((g_drag.edges & 4) ? g_drag.w - nw : 0);
     s->y = g_drag.y + ((g_drag.edges & 1) ? g_drag.h - nh : 0);
@@ -3837,7 +4215,12 @@ static void pointer_input(double x, double y, int relative, uint32_t button, int
             if (button && !pressed) g_grab = NULL;
         }
     }
-    if (!target) return;
+    if (!target) {
+        /* Over empty desktop (no window there, no Wine desktop surface): the window the pointer came from must
+         * be told it left, or it keeps the pointer and its cursor image (a resize arrow) indefinitely. */
+        if (!g_desktop && !k) { pointer_unfocus(); wl_display_flush_clients(g_display); }
+        return;
+    }
 
     struct wl_client *client = wl_resource_get_client(target->resource);
     struct seat_pointer *sp;
@@ -4490,7 +4873,8 @@ static int on_stats_timer(void *data) {
             droiddeck_log("perf", "last 10 s: %u ticks, %u scenes, %u on screen (copy %u, zero-copy %u, layer copy %u) | "
                        "render_scene %.2f/%.2f ms | base %u black kept, %u presented | acquire %.2f/%.2f ms | "
                        "present %.2f/%.2f ms (%u) | fence wait %.2f/%.2f ms (%u, %u GPU release waits) | "
-                       "release %.2f/%.2f ms (%u, %u held) | %u pool drops",
+                       "release %.2f/%.2f ms (%u, %u held) | %u pool drops | "
+                       "ring %u frames, avg depth %.1f, %u ticks skipped (full)",
                        g_perf.ticks, g_perf.scenes, g_stat_frames, g_perf.copy_scenes, zero_copy, layer_frames,
                        PERF_MS(g_perf.scene_ns, g_perf.scenes), (double)g_perf.scene_max_ns / 1e6,
                        vp.base_kept, vp.base_presents,
@@ -4498,10 +4882,28 @@ static int on_stats_timer(void *data) {
                        PERF_MS(vp.present_ns, vp.presents), (double)vp.present_max_ns / 1e6, vp.presents,
                        PERF_MS(vp.wait_ns, vp.waits), (double)vp.wait_max_ns / 1e6, vp.waits, vp.gpu_release_waits,
                        PERF_MS(g_perf.release_ns, g_perf.releases), (double)g_perf.release_max_ns / 1e6,
-                       g_perf.releases, g_perf.releases_held, drops);
+                       g_perf.releases, g_perf.releases_held, drops,
+                       vp.ring_frames, vp.ring_frames ? (double)vp.ring_depth_sum / vp.ring_frames : 0.0, vp.ring_full);
 #undef PERF_MS
         memset(&g_perf, 0, sizeof(g_perf));
     }
+    /* The pacing line: how steady the picture is (see g_pace). Only while something is being drawn. */
+    if (g_pace.ticks || g_pace.commits) {
+        const double nominal_ms = (double)nominal_refresh_ns() / 1e6;
+        const double cavg = g_pace.commits ? g_pace.cdt_sum / g_pace.commits : 0.0;
+        double cvar = g_pace.commits ? g_pace.cdt_sq / g_pace.commits - cavg * cavg : 0.0;
+        if (cvar < 0.0) cvar = 0.0;
+        droiddeck_log("pacing", "last 10 s: refresh %.2f ms (measured %.2f) | tick lateness avg %.2f / max %.2f ms "
+                   "(%u over 4 ms, %u over 8 ms) | %u refreshes without a tick, longest tick gap %.1f ms | "
+                   "scene gap in refreshes 1:%u 2:%u 3:%u 4+:%u | %u scenes slower than a refresh | "
+                   "game commits %u, interval avg %.1f +- %.1f / max %.1f ms (%u over 1.5x the average)",
+                   nominal_ms, (double)g_refresh_ns / 1e6,
+                   g_pace.ticks ? (double)g_pace.lat_sum / 1e6 / g_pace.ticks : 0.0, (double)g_pace.lat_max / 1e6,
+                   g_pace.late4, g_pace.late8, g_pace.missed, (double)g_pace.gap_max / 1e6,
+                   g_pace.scene_gap[0], g_pace.scene_gap[1], g_pace.scene_gap[2], g_pace.scene_gap[3],
+                   g_pace.overruns, g_pace.commits, cavg, pace_sqrt(cvar), (double)g_pace.cdt_max / 1e6, g_pace.cslow);
+    }
+    memset(&g_pace, 0, sizeof(g_pace));
     g_stat_frames = g_stat_dmabuf = g_stat_shm = 0;
     droiddeck_color_stats_tick(); /* HDR evidence for the same window (nothing when the HDR gate is closed) */
     /* A program that asked for dma-buf feedback (EGL's GPU path does, first thing) but has drawn
@@ -4626,6 +5028,10 @@ int droiddeck_wayland_run(void) {
     const char *rt = getenv("XDG_RUNTIME_DIR");
     if (rt && *rt) {
         char p[512];
+        snprintf(p, sizeof(p), "%s/no-zero-copy", rt);
+        if (access(p, F_OK) == 0) g_zero_copy = 0;
+        droiddeck_log("layer", "zero-copy presentation %s at launch%s", g_zero_copy ? "on" : "off",
+                   g_zero_copy ? "" : " (the file no-zero-copy exists in the runtime directory)");
         snprintf(p, sizeof(p), "%s/wayland-0", rt);      unlink(p);
         snprintf(p, sizeof(p), "%s/wayland-0.lock", rt); unlink(p);
     }

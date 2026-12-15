@@ -44,3 +44,22 @@ tidak pernah jalan. Jalur bionic sekarang memuat `VK_LAYER_TINY_features` (build
 `[tiny_features] pNext sType=...: diminta=1, driver=0 -> dibuang` bila ada yang dibuang. `TINY_VK_SPOOF_FEATURES=none` di env
 shortcut mematikannya.
 
+## Frame ring, Sync Present, zero-copy (banner_ahb_v1), konfigurasi FPS DXVK
+- Compositor native (`waylandcomp`) disamakan dengan Winlator-Ludashi: frame ring di `vk_present.c` (sampai 3 frame di GPU tanpa compositor
+  menunggu; buffer yang diganti baru dilepas setelah serial GPU-nya selesai), pacing vsync di thread sendiri (`CompositorHost`, `wl-vsync`),
+  baris log `pacing`/`hitch`, dan buffer tanpa role dilepas berirama. **Sync Present** (Pengaturan > Grafis > Wine bionic) mematikan ring:
+  tiap scene menunggu GPU seperti dulu. Env shortcut `TINY_BIONIC_SYNCPRESENT=0/1` menimpa.
+- Zero-copy lewat `banner_ahb_v1`: compositor memasang global itu bila display layer tersedia dan mengirim event `mode`; klien (adapter Vulkan Wayland
+  `bionic-vulkan-wrapper` dengan patch banner_ahb) mengalokasikan swapchain sebagai AHardwareBuffer dan menyerahkannya, sehingga frame penuh layar
+  langsung ke SurfaceControl tanpa salinan. Winlator-Ludashi memakai wrapper buatannya (`extra/wrapper-wayland/build.sh`, `WITH_AHB=1`).
+  Di tiny wrapper itu milik paket DroidDeck-Bionic; log sesi mencatat `adapter Vulkan: banner_ahb_v1=ada/TIDAK`.
+- DXVK (seperti `DXVKConfigDialog.setEnvVars` Ludashi): batas FPS menyetel `DXVK_FRAME_RATE` dan `DXVK_CONFIG="dxgi.maxFrameRate = N; d3d9.maxFrameRate = N"`,
+  maxFrameLatency=1 menambah `dxgi.maxFrameLatency = 1`, async menyetel `DXVK_ASYNC` / `DXVK_GPLASYNCCACHE`. Env shortcut menimpa.
+
+## Zero-copy tidak aktif: scene harus persis seukuran frame game
+`layer_candidate` (compositor.c) hanya mengirim frame game langsung ke display layer bila frame itu menutupi seluruh scene di 0,0 dengan ukuran
+sama. Dengan `/desktop=shell,960x544` scene = desktop virtual 960x544 sedangkan frame game 960x522 (jendela berbingkai) lalu 960x540, jadi log
+mencatat `0 zero-copy frames` walau swapchain AHB (UBWC) sudah dibuat, dan semua frame lewat jalur salin. **Sembunyikan shell Wine** (seperti
+Winlator-Ludashi untuk game dari Shortcut, `nativeSetHideShell`) membuang window explorer.exe sehingga scene mengikuti window game.
+Default `WINEDEBUG` tidak lagi memuat `+seh,+loaddll` (membanjiri log); pasang di env shortcut bila perlu.
+
