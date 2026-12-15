@@ -38,3 +38,15 @@ add_subdirectory(vortek)
 
 # --- Gladio (dari Winlator): renderer OpenGL guest -> GLES di proses aplikasi ---
 add_subdirectory(gladio)
+
+# --- Lapisan Vulkan VK_LAYER_TINY_features (extra/vkfeatures) untuk Wine bionic ---
+# DXVK 2.4.1+ meminta TransformFeedback.geometryStreams (dan multiViewport) tanpa menanyakan dukungan; Turnip Adreno 6xx
+# menjawab VK_ERROR_FEATURE_NOT_PRESENT (-8). Lapisan membuang bit yang tidak dimiliki driver sebelum vkCreateDevice.
+# Sumber yang sama dengan build glibc di kontainer (CI); vk_layer.h Vulkan-Headers v1.3.302 diletakkan di extra/vkfeatures/android-include.
+set(TINY_VKF_DIR ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../extra/vkfeatures)
+add_library(VkLayer_tiny_features SHARED ${TINY_VKF_DIR}/vkfeatures.c)
+target_include_directories(VkLayer_tiny_features PRIVATE
+    ${CMAKE_CURRENT_SOURCE_DIR}/vortek/include
+    ${CMAKE_CURRENT_SOURCE_DIR}/vortek/include/vulkan
+    ${TINY_VKF_DIR}/android-include)
+target_compile_options(VkLayer_tiny_features PRIVATE -fvisibility=hidden)

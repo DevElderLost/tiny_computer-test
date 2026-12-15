@@ -124,6 +124,24 @@ if [ "$GFX" = vortek ]; then
   fi
 fi
 
+# Lapisan Vulkan VK_LAYER_TINY_features: DXVK 2.4.1+ selalu meminta TransformFeedback.geometryStreams (dan multiViewport) lalu
+# vkCreateDevice di Turnip Adreno 6xx menjawab VK_ERROR_FEATURE_NOT_PRESENT (-8). Lapisan membuang bit yang tidak dimiliki
+# driver (DXVK tetap jalan: aliran SO >0 jarang dipakai game) dan melaporkan multiViewport tersedia. Vortek melakukannya sendiri.
+# Matikan: TINY_VK_SPOOF_FEATURES=none di env shortcut. Log lapisan: baris "[tiny_features]" (TINY_VK_FEATURES_DEBUG=0 untuk diam).
+if [ "$GFX" != vortek ] && [ -f "${TINY_BIONIC_VKLAYER:-/nonexistent}" ]; then
+  VKL=$COMPAT/vklayer
+  mkdir -p "$VKL"
+  printf '{"file_format_version":"1.1.2","layer":{"name":"VK_LAYER_TINY_features","type":"GLOBAL","library_path":"%s","api_version":"1.4.0","implementation_version":"1","description":"Tiny Computer: buang fitur yang tidak didukung driver sebelum vkCreateDevice"}}\n' \
+    "$TINY_BIONIC_VKLAYER" > "$VKL/VkLayer_tiny_features.json"
+  export VK_LAYER_PATH=$VKL${VK_LAYER_PATH:+:$VK_LAYER_PATH}
+  export VK_INSTANCE_LAYERS=VK_LAYER_TINY_features${VK_INSTANCE_LAYERS:+:$VK_INSTANCE_LAYERS}
+  export VK_LOADER_LAYERS_ENABLE=VK_LAYER_TINY_features${VK_LOADER_LAYERS_ENABLE:+,$VK_LOADER_LAYERS_ENABLE}
+  export TINY_VK_FEATURES_DEBUG=${TINY_VK_FEATURES_DEBUG:-1}
+  echo "lapisan Vulkan: VK_LAYER_TINY_features ($TINY_BIONIC_VKLAYER)"
+else
+  echo "lapisan Vulkan: VK_LAYER_TINY_features tidak dipakai (gfx=$GFX, pustaka: ${TINY_BIONIC_VKLAYER:-tidak ada})"
+fi
+
 # OpenGL / WineD3D: Mesa Zink di atas Vulkan. Mesa EGL milik layer (lib/) Wayland-only dan dipakai jalur Wayland;
 # winex11 butuh EGL x11 dari egl/ yang harus berada paling depan.
 export GALLIUM_DRIVER=zink MESA_LOADER_DRIVER_OVERRIDE=zink LIBGL_KOPPER_DRI2=1

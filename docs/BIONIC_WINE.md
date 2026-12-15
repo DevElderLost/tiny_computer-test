@@ -34,3 +34,13 @@ Sesi Shortcut biasa menyalakan Xwayland layar penuh. Di compositor jendela itu m
 ukuran scene dan menutupi jendela Wine, sehingga layar hanya hitam. Untuk shortcut yang berjalan lewat Wine bionic dengan
 jalur Wayland langsung, sesi sekarang dimulai **tanpa Xwayland** (log sesi: "tanpa Xwayland"). Di sesi X++, desktop XFCE,
 atau desktop yang sedang menyala, jalur Wayland langsung otomatis diganti zink (X11 :4) karena di sana layar milik server X.
+
+## DXVK 2.4.1+: VK_ERROR_FEATURE_NOT_PRESENT (-8)
+
+DXVK 2.4.1 ke atas menyalakan `TransformFeedback.geometryStreams` dan `multiViewport` tanpa memeriksa dukungan driver
+(`d3d11_device.cpp`, `GetDeviceFeatures`). Turnip Adreno 6xx tidak punya `geometryStreams`, jadi `vkCreateDevice` gagal -8 dan D3D11
+tidak pernah jalan. Jalur bionic sekarang memuat `VK_LAYER_TINY_features` (build NDK dari `extra/vkfeatures/vkfeatures.c`,
+`libVkLayer_tiny_features.so` di nativeLibraryDir) yang membuang bit fitur yang tidak dimiliki driver. Log sesi memuat baris
+`[tiny_features] pNext sType=...: diminta=1, driver=0 -> dibuang` bila ada yang dibuang. `TINY_VK_SPOOF_FEATURES=none` di env
+shortcut mematikannya.
+

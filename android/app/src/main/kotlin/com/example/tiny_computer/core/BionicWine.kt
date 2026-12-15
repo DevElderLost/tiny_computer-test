@@ -332,6 +332,9 @@ object BionicWine {
         BionicImport.layerDir(ctx, BionicImport.VKD3D)?.let { env += "TINY_BIONIC_VKD3D_DIR" to it.absolutePath }
         runCatching { BionicImport.applyFex(ctx, tool, imported ?: File(tool, "files")) }
             .onFailure { Log.w(TAG, "FEX impor", it) }
+        // Lapisan VK_LAYER_TINY_features (CMake: libVkLayer_tiny_features.so di nativeLibraryDir); dipasang skrip bila bukan Vortek
+        File(ctx.applicationInfo.nativeLibraryDir, "libVkLayer_tiny_features.so").takeIf { it.isFile }
+            ?.let { env += "TINY_BIONIC_VKLAYER" to it.absolutePath }
         env += "TINY_BIONIC_RUNTIME" to TinyEnv.runtimeDir().absolutePath
         env += "TINY_BIONIC_EXE" to exe
         if (desktop.isNotEmpty()) env += "TINY_BIONIC_DESKTOP" to desktop
