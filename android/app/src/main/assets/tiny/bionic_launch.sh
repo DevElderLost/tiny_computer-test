@@ -399,6 +399,35 @@ prepare_prefix() {
 # Emulator x86 aktif untuk prefix: Wine memilih DLL-nya dari HKLM\Software\Microsoft\Wow64\{amd64,x86} (nama DLL di system32,
 # tanpa path). Seperti Winlator, nilai ini tidak boleh kosong dan selalu mengikuti pilihan sekarang: Cross86 menggantikan FEX
 # (registry + HODLL ke Cross86), FEX dipulihkan saat Cross86 tidak dipilih. Hanya ditulis ulang bila pilihannya berubah.
+# Nilai Wow64\amd64 / Wow64\x86 yang BENAR-BENAR tersimpan di system.reg prefix (bukan hanya penanda .tiny-emu)
+reg_has() { # amd64 x86
+  awk -v a="$1" -v x="$2" '
+    /^\[/ { s = ($0 ~ /^\[Software\\\\Microsoft\\\\Wow64\\\\amd64\]/) ? 1 : (($0 ~ /^\[Software\\\\Microsoft\\\\Wow64\\\\x86\]/) ? 2 : 0); next }
+    s == 1 && $0 == "@=\"" a "\"" { ga = 1 }
+    s == 2 && $0 == "@=\"" x "\"" { gx = 1 }
+    END { exit !(ga && gx) }' "$COMPAT/pfx/system.reg" 2>/dev/null
+}
+# Proton tertentu (mis. build proton-wayland-test) memuat emulator dari nama tetap C:\windows\system32\libarm64ecfex.dll tanpa
+# membaca registry; tanpa FEX di system32 hasilnya status c0000135. Karena itu, saat Cross86 aktif nama-nama FEX dialihkan
+# (symlink) ke DLL Cross86; saat kembali ke FEX tautan alias itu dilepas dan tautan FEX dipulihkan.
+alias_emu() { # nama-fex target-cross86
+  [ -e "$1" ] && [ ! -L "$1" ] && return 0 # berkas asli, jangan ditimpa
+  ln -sf "$2" "$1"
+}
+restore_fex() {
+  for n in libarm64ecfex.dll libwow64fex.dll; do
+    t=$W/system32/$n
+    [ -L "$t" ] || continue
+    case "$(readlink "$t")" in
+      */cross86-import/*) rm -f "$t"; [ -f "$WLIB/wine/aarch64-windows/$n" ] && ln -sf "$WLIB/wine/aarch64-windows/$n" "$t" ;;
+    esac
+  done
+  # FEX diimpor setelah prefix dibuat: tautannya belum ada di system32
+  for n in libarm64ecfex.dll libwow64fex.dll; do
+    [ -e "$W/system32/$n" ] || { [ -f "$WLIB/wine/aarch64-windows/$n" ] && ln -sf "$WLIB/wine/aarch64-windows/$n" "$W/system32/$n"; }
+  done
+  return 0
+}
 apply_emulator() {
   P=$COMPAT/pfx
   W=$P/drive_c/windows
@@ -409,14 +438,23 @@ apply_emulator() {
     want=fex
     EA=libarm64ecfex.dll EX=libwow64fex.dll
   fi
-  [ "$(cat "$COMPAT/.tiny-emu" 2>/dev/null)" = "$want" ] && return 0
+  if [ "$(cat "$COMPAT/.tiny-emu" 2>/dev/null)" = "$want" ]; then
+    if [ "$EMUL" != cross86 ]; then return 0; fi
+    # Cross86: penanda cocok saja belum cukup; registry dan alias harus ada (penanda bisa tertulis walau regedit gagal)
+    if reg_has "$EA" "$EX" && [ -e "$W/system32/libarm64ecfex.dll" ] && [ -e "$W/system32/libwow64fex.dll" ]; then return 0; fi
+    echo "emulator x86: penanda Cross86 cocok tetapi registry/alias belum lengkap; dipasang ulang"
+  fi
   if [ "$EMUL" = cross86 ]; then
     echo "emulator x86: memasang Cross86 ($TINY_BIONIC_X86EMU_DIR)"
     link_dir "$TINY_BIONIC_X86EMU_DIR/aarch64-windows" "$W/system32"
     link_dir "$TINY_BIONIC_X86EMU_DIR/i386-windows" "$W/syswow64"
+    alias_emu "$W/system32/libarm64ecfex.dll" "$TINY_BIONIC_X86EMU_DIR/aarch64-windows/$EA"
+    alias_emu "$W/system32/libwow64fex.dll" "$TINY_BIONIC_X86EMU_DIR/aarch64-windows/$EX"
+    echo "alias FEX -> Cross86: libarm64ecfex.dll=$EA libwow64fex.dll=$EX"
   else
     echo "emulator x86: kembali ke FEX (tautan Cross86 dilepas)"
     for f in "$W"/system32/cross86-* "$W"/syswow64/cross86-*; do [ -L "$f" ] && rm -f "$f"; done
+    restore_fex
   fi
   printf 'Windows Registry Editor Version 5.00\r\n\r\n[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Wow64\\amd64]\r\n@="%s"\r\n\r\n[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Wow64\\x86]\r\n@="%s"\r\n' \
     "$EA" "$EX" > "$COMPAT/emulator.reg"
@@ -425,6 +463,10 @@ apply_emulator() {
   n=0
   while [ $n -lt 120 ] && programs_left; do sleep 1; n=$((n + 1)); done
   stop_wine
+  if [ "$EMUL" = cross86 ] && ! reg_has "$EA" "$EX"; then
+    echo "PERINGATAN: registry Wow64 tidak tercatat di system.reg setelah regedit; penanda emulator tidak ditulis"
+    return 0
+  fi
   echo "$want" > "$COMPAT/.tiny-emu"
 }
 echo "$(date +%H:%M:%S) menyiapkan prefix"
