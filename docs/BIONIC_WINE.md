@@ -14,7 +14,7 @@ Variabel lain (`FEX_*`, `WINEDEBUG`, ...) di env shortcut juga diteruskan.
 ## Jalur grafis
 | Nilai | Cara kerja |
 |---|---|
-| `wayland` (bawaan) | `winewayland.drv` langsung ke compositor; Vulkan lewat adapter Wayland (bionic-vulkan-wrapper) di atas Turnip (adrenotools); DXVK/VKD3D. |
+| `wayland` (bawaan) | `winewayland.drv` langsung ke compositor; Vulkan lewat wrapper Wayland Winlator-Ludashi (assets `wrapper-wayland.tzst`, KGSL poll + forcesync) di atas Turnip (adrenotools); DXVK/VKD3D. Tanpa wrapper itu, atau dengan `TINY_BIONIC_WLWRAPPER=0` di env shortcut, dipakai adapter bawaan paket DroidDeck. |
 | `zink` | `winex11.drv` lewat Xwayland `:4`; D3D8-11 lewat WineD3D (OpenGL) di Mesa Zink; D3D12 tetap VKD3D. Game Vulkan-native tidak didukung di mode ini. |
 | `vortek` | Vulkan lewat renderer Vortek yang sudah ada. Butuh klien Vortek **bionic** di `files/bionic/vortek/libvulkan_vortek.so`; ICD Vortek di APK adalah glibc dan tidak bisa dimuat Wine bionic. Tanpa itu, otomatis jatuh ke `wayland`. |
 
@@ -52,7 +52,8 @@ shortcut mematikannya.
 - Zero-copy lewat `banner_ahb_v1`: compositor memasang global itu bila display layer tersedia dan mengirim event `mode`; klien (adapter Vulkan Wayland
   `bionic-vulkan-wrapper` dengan patch banner_ahb) mengalokasikan swapchain sebagai AHardwareBuffer dan menyerahkannya, sehingga frame penuh layar
   langsung ke SurfaceControl tanpa salinan. Winlator-Ludashi memakai wrapper buatannya (`extra/wrapper-wayland/build.sh`, `WITH_AHB=1`).
-  Di tiny wrapper itu milik paket DroidDeck-Bionic; log sesi mencatat `adapter Vulkan: banner_ahb_v1=ada/TIDAK`.
+  Di tiny jalur wayland kini memakai wrapper yang sama dengan Winlator-Ludashi (`extra/wrapper-wayland/build.sh`, dibangun CI ke
+  `assets/graphics_driver/wrapper-wayland.tzst`, dipasang `core/WaylandWrapper.kt`); log sesi mencatat `adapter Vulkan: wrapper Wayland Winlator (...) banner_ahb_v1=ada/TIDAK`.
 - DXVK (seperti `DXVKConfigDialog.setEnvVars` Ludashi): batas FPS menyetel `DXVK_FRAME_RATE` dan `DXVK_CONFIG="dxgi.maxFrameRate = N; d3d9.maxFrameRate = N"`,
   maxFrameLatency=1 menambah `dxgi.maxFrameLatency = 1`, async menyetel `DXVK_ASYNC` / `DXVK_GPLASYNCCACHE`. Env shortcut menimpa.
 

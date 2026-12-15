@@ -163,6 +163,18 @@ case "$GFX" in
     OVR="$OVR;winex11.drv=d"
     LIBS=$WD/lib:$PACK/lib:/system/lib64
     echo "tampilan: Wayland langsung ($RTD/$WAYLAND_DISPLAY)"
+    # Adapter Vulkan Wayland: wrapper Winlator-Ludashi (Pipetto wrapper-25 + patch Wayland/KGSL poll) menggantikan adapter
+    # paket DroidDeck. Matikan (kembali ke adapter paket): TINY_BIONIC_WLWRAPPER=0 di env shortcut.
+    if [ "${TINY_BIONIC_WLWRAPPER:-1}" != 0 ] && [ -f "${TINY_BIONIC_WLWRAPPER_ICD:-/nonexistent}" ]; then
+      export VK_ICD_FILENAMES=$TINY_BIONIC_WLWRAPPER_ICD
+      mkdir -p "$COMPAT/wrapper-cache" 2>/dev/null
+      export WRAPPER_CACHE_PATH=$COMPAT/wrapper-cache
+      WL_SO=${TINY_BIONIC_WLWRAPPER_ICD%/*}/usr/lib/wayland-wrapper/libvulkan_wrapper.so
+      WL_AHB=TIDAK; grep -q banner_ahb_v1 "$WL_SO" 2>/dev/null && WL_AHB=ada
+      echo "adapter Vulkan: wrapper Wayland Winlator ($WL_SO) banner_ahb_v1=$WL_AHB"
+    else
+      echo "adapter Vulkan: adapter paket DroidDeck ($PACK/adapter) (wrapper Winlator tidak tersedia atau dimatikan)"
+    fi
     # Kernel tanpa ioctl sinkron dma-buf: compositor tidak tahu kapan GPU selesai menggambar, frame bisa tampil setengah jadi.
     # forcesync membuat WSI menunggu frame selesai sebelum diserahkan (seperti "Sync Frame" Winlator, di sesi Wayland native
     # selalu menyala). Matikan: TINY_BIONIC_FORCESYNC=0 (env shortcut) atau saklar di Pengaturan bionic.

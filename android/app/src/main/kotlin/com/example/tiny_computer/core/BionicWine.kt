@@ -419,6 +419,11 @@ object BionicWine {
         env += "TINY_BIONIC_GFX" to gfx
         // env shortcut ditambahkan sesudah ini, jadi TINY_BIONIC_FORCESYNC=0/1 di shortcut menimpa pengaturan global
         if (gfx == GFX_WAYLAND) env += "TINY_BIONIC_FORCESYNC" to if (Cfg.bionicWaylandForceSync) "1" else "0"
+        // adapter Vulkan Wayland dari Winlator-Ludashi (KGSL poll, forcesync) menggantikan adapter paket DroidDeck
+        if (gfx == GFX_WAYLAND) {
+            runCatching { WaylandWrapper.icd(ctx) }.onFailure { Log.w(TAG, "wrapper Wayland", it) }.getOrNull()
+                ?.let { env += "TINY_BIONIC_WLWRAPPER_ICD" to it.absolutePath }
+        }
         env += dxvkEnv() // sebelum env shortcut: DXVK_FRAME_RATE / DXVK_CONFIG di shortcut menimpa
         env += "TINY_BIONIC_AUDIO" to Cfg.defaultAudioPort.toString()
         env += "TINY_BIONIC_DISPLAY" to ":4"

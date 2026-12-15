@@ -514,6 +514,32 @@ jobs:
             ls -lh android/app/src/main/assets/linux_zink_dri3
           fi
 
+      # ---- Vulkan wrapper Wayland dari Winlator-Ludashi (Pipetto wrapper-25 + WSI Wayland, KGSL poll) ----
+      # Hasil: assets/graphics_driver/wrapper-wayland.tzst; dipasang aplikasi (core/WaylandWrapper.kt) dan dipakai jalur
+      # grafis wayland Wine bionic menggantikan adapter paket DroidDeck.
+      - name: Restore Wayland Vulkan wrapper cache
+        id: wlw_cache
+        uses: actions/cache@v4
+        with:
+          path: wrapper-wayland-out/wrapper-wayland.tzst
+          key: wrapper-wayland-${{ hashFiles('extra/wrapper-wayland/build.sh') }}
+
+      - name: Build Vulkan wrapper with Wayland WSI (Pipetto wrapper-25 + Wayland)
+        if: steps.wlw_cache.outputs.cache-hit != 'true'
+        timeout-minutes: 90
+        run: WORK="$RUNNER_TEMP/wrapper-wayland-work" bash extra/wrapper-wayland/build.sh "$PWD/wrapper-wayland-out"
+
+      - name: Bundle Wayland Vulkan wrapper into APK assets
+        run: |
+          set -euo pipefail
+          if [ ! -s wrapper-wayland-out/wrapper-wayland.tzst ]; then
+            echo "::error::wrapper Wayland gagal dibuild (wrapper-wayland.tzst tidak ada); build APK dibatalkan."
+            exit 1
+          fi
+          mkdir -p android/app/src/main/assets/graphics_driver
+          cp wrapper-wayland-out/wrapper-wayland.tzst android/app/src/main/assets/graphics_driver/wrapper-wayland.tzst
+          echo "Wrapper Wayland dimasukkan ke APK: $(du -h android/app/src/main/assets/graphics_driver/wrapper-wayland.tzst | cut -f1)"
+
       # AGP/AAPT meng-gunzip asset berakhiran .gz lalu membuang akhiran-nya (patch.tar.gz -> patch.tar).
       # Supaya tidak bergantung pada perilaku itu, patch dari rilis dikonversi di sini: tar.gz -> tar.zst,
       # disimpan sebagai assets/patch.tzst (lebih kecil dari gzip). Rootfs mengenali zstd dari magic number.
