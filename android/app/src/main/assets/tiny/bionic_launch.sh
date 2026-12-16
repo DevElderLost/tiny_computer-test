@@ -337,6 +337,328 @@ esac
 case "$AUDIODRV" in direct|oboe) ;; *) unset ALSA_CONFIG_PATH TINYAUDIO_SOCKET TINYAUDIO_MIC_SOCKET ALSA_USE_SLES ALSA_BUFFER_SIZE ;; esac
 case "$AUDIODRV" in pulsegn) ;; *) unset PULSEAUDIO_API PULSE_LATENCY_MSEC ;; esac
 [ "$AUDIODRV" = pulse ] && echo "audio: PulseAudio tiny ${PULSE_SERVER:-tidak ada PULSE_SERVER}"
+PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$PACK/preload/libfakeinput.so
+if [ "$WD" = "$F" ]; then
+  wine_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$LINKER" "$WLIB/wine/aarch64-unix/wine" "$@"; }
+  wineserver_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$LINKER" "$WBIN/wineserver" "$@"; }
+else
+  # Proton impor dijalankan langsung (targetSdk 28): lewat linker64, /proc/self/exe jadi linker sehingga loader Wine
+  # tidak menemukan folder instalasinya. libexecshim (khusus layer DroidDeck) tidak dipakai.
+  PRELOAD=$PACK/preload/libnotag.so:$PACK/preload/libfakeinput.so
+  WINE_BIN=$WLIB/wine/aarch64-unix/wine
+  [ -f "$WINE_BIN" ] || WINE_BIN=$WBIN/wine
+  if [ ! -e "$WINE_BIN" ]; then
+    echo "ERROR: loader Wine impor tidak ada atau symlink-nya putus: $WINE_BIN"
+    ls -la "$WD" "$WBIN" "$WD/arm64-v8a" 2>&1 | head -30
+    echo "Impor ulang .wcp Proton (importer lama memutus symlink bin/lib)."
+    exit 126
+  fi
+  export WINELOADER=$WINE_BIN WINESERVER=$WBIN/wineserver
+  wine_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$WINE_BIN" "$@"; }
+  wineserver_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$WBIN/wineserver" "$@"; }
+  echo "wine impor: $WD ($WINE_BIN) bin=$WBIN lib=$WLIB share=$WSHARE"
+fi
+echo "container: ${TINY_BIONIC_CONTAINER:-default}"
+# Core tanpa Wine bawaan: emulator x86 datang dari paket Proton, FEX impor, atau Cross86
+if [ ! -f "$WLIB/wine/aarch64-windows/libarm64ecfex.dll" ] && [ -z "${TINY_BIONIC_X86EMU_DIR:-}" ]; then
+  echo "PERINGATAN: container ini tidak punya emulator x86 (FEX atau Cross86); program x86 tidak bisa jalan. Impor FEX/Cross86 di setelan container."
+fi
+
+# ---------------------------------------------------------------- prefix
+is_builtin() { head -c 128 "$1" 2>/dev/null | grep -q "Wine builtin DLL"; }
+# Nama yang dihapus wine.inf dari system32/syswow64 (bagian FakeDlls): di Windows asli hanya ada di winsxs/.NET.
+inf_drops() {
+  awk -v s="[$1]" '/^\[/ { h = $0; sub(/[ \t\r]+$/, "", h); on = (h == s); next }
+    on && /^11,,[^,]+,-[ \t\r]*$/ { split($0, a, ","); print a[3] }' "$WSHARE/wine/wine.inf" 2>/dev/null
+}
+dropped() { # nama pola
+  set -f
+  for p in $2; do case "$1" in $p) set +f; return 0 ;; esac; done
+  set +f; return 1
+}
+# Tautan massal: satu `ln`/`rm` untuk puluhan berkas, bukan satu proses per berkas (fork di Android lambat; versi lama
+# butuh puluhan detik dan sesi sudah dimatikan sebelum Wine sempat jalan). DLL native milik pengguna (berkas biasa
+# tanpa penanda "Wine builtin DLL") di tujuan dibiarkan.
+link_dir() { # src dst [pola]: tautkan tiap berkas src ke dst
+  _s=$1 _d=$2 _p=${3:-}
+  [ -d "$_s" ] || return 0
+  _nat=$(grep -L "Wine builtin DLL" "$_d"/* 2>/dev/null | while IFS= read -r _f; do [ -L "$_f" ] || printf '%s\n' "${_f##*/}"; done)
+  _nl='
+'
+  set --
+  _rm=
+  for f in "$_s"/*; do
+    [ -f "$f" ] || continue
+    b=${f##*/}
+    if [ -n "$_p" ] && dropped "$b" "$_p"; then
+      [ -L "$_d/$b" ] && _rm="$_rm $_d/$b"
+      continue
+    fi
+    case "$_nl$_nat$_nl" in *"$_nl$b$_nl"*) continue ;; esac
+    set -- "$@" "$f"
+    if [ $# -ge 150 ]; then ln -sf "$@" "$_d/"; set --; fi
+  done
+  [ $# -gt 0 ] && ln -sf "$@" "$_d/"
+  # shellcheck disable=SC2086
+  [ -n "$_rm" ] && rm -f $_rm
+  return 0
+}
+# Program prefix ini yang masih berjalan, selain layanan Wine. explorer.exe dan tabtip.exe tidak berhenti sendiri setelah
+# program terakhir keluar, jadi `wineserver -w` bisa menunggu selamanya (log: prefix tidak pernah selesai, 4 menit).
+programs_left() {
+  for p in /proc/[0-9]*; do
+    q=${p#/proc/}
+    [ -O "$p" ] || continue
+    [ "$q" = "$$" ] && continue
+    c=; read -r c < "$p/comm" 2>/dev/null
+    case "$c" in
+      ""|wineserver|services.exe|winedevice.exe|plugplay.exe|explorer.exe|svchost.exe|rpcss.exe|conhost.exe|start.exe|\
+      winemenubuilder|wineboot.exe|tabtip.exe) continue ;;
+    esac
+    tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qx "WINEPREFIX=$WINEPREFIX" && return 0
+  done
+  return 1
+}
+stop_wine() { # wineserver -k, lalu sisa proses prefix ini
+  wineserver_ -k 2>/dev/null
+  sleep 1
+  for p in /proc/[0-9]*; do
+    q=${p#/proc/}
+    [ "$q" = "$$" ] && continue
+    tr '\0' '\n' 2>/dev/null < "$p/environ" | grep -qx "WINEPREFIX=$WINEPREFIX" || continue
+    echo "$(date +%H:%M:%S) sisa proses: $q $(cat "$p/comm" 2>/dev/null)"
+    kill -9 "$q" 2>/dev/null
+  done
+}
+winpath() { echo "Z:$1" | sed 's#/#\\#g'; }
+# Drive Z: = seluruh Android (/): path /storage/... dan folder kontainer terlihat dari Wine
+drive_z() {
+  z=$1/dosdevices/z:
+  [ -d "$1/dosdevices" ] || return 0
+  [ -L "$z" ] || { [ -e "$z" ] && return 0; }
+  [ "$(readlink "$z" 2>/dev/null)" = / ] && return 0
+  rm -f "$z" && ln -s / "$z" && echo "drive z: -> /"
+}
+
+# Status untuk popup progress aplikasi ("persen|teks"); hanya bila TINY_BIONIC_PREPARE_STATUS diberikan.
+step() { [ -z "${TINY_BIONIC_PREPARE_STATUS:-}" ] || printf '%s|%s\n' "$1" "$2" > "$TINY_BIONIC_PREPARE_STATUS" 2>/dev/null; return 0; }
+
+prepare_prefix() {
+  P=$COMPAT/pfx
+  drive_z "$P"
+  if [ -f "$P/.tiny-bionic" ] && [ "$(cat "$P/.tiny-bionic")" = "$VERSION" ]; then return 0; fi
+  rm -f "$COMPAT/.tiny-emu" # prefix disiapkan ulang: pilihan emulator harus ditulis lagi oleh apply_emulator
+  if [ ! -f "$P/system.reg" ]; then
+    echo "prefix baru dari template layer"
+    step 10 "Menyalin templat prefix"
+    mkdir -p "$P" && T=$WD/default_pfx
+    [ -f "$T/system.reg" ] || T=$F/default_pfx
+    if [ -f "$T/system.reg" ]; then
+      cp -a "$T/." "$P/"
+    else
+      # core tanpa templat prefix dan Proton tanpa prefixPack: biarkan Wine membuat prefix sendiri (lebih lama)
+      echo "prefix baru: tanpa templat, dibuat oleh wineboot"
+      step 15 "Membuat prefix (wineboot, bisa beberapa menit)"
+      wine_ wineboot -u
+      n=0
+      while [ $n -lt 180 ] && programs_left; do sleep 1; n=$((n + 1)); done
+      stop_wine
+    fi
+  fi
+  W=$P/drive_c/windows
+  mkdir -p "$W/system32" "$W/syswow64" "$P/dosdevices"
+  echo "menautkan builtin"
+  step 35 "Menautkan DLL Wine (system32)"
+  link_dir "$WLIB/wine/aarch64-windows" "$W/system32" "$(inf_drops FakeDlls)"
+  echo "$(date +%H:%M:%S) system32 ditautkan"
+  step 55 "Menautkan DLL Wine (syswow64)"
+  link_dir "$WLIB/wine/i386-windows" "$W/syswow64" "$(inf_drops FakeDllsWow64)"
+  echo "$(date +%H:%M:%S) syswow64 ditautkan"
+  step 65 "Menautkan DXVK dan VKD3D"
+  for c in dxvk vkd3d-proton; do
+    C=$WLIB/wine/$c
+    [ -d "$C" ] || C=$F/lib/wine/$c
+    case $c in
+      dxvk) [ -z "${TINY_BIONIC_DXVK_DIR:-}" ] || C=$TINY_BIONIC_DXVK_DIR ;;
+      vkd3d-proton) [ -z "${TINY_BIONIC_VKD3D_DIR:-}" ] || C=$TINY_BIONIC_VKD3D_DIR ;;
+    esac
+    echo "$c: $C"
+    link_dir "$C/aarch64-windows" "$P/drive_c/windows/system32"
+    link_dir "$C/i386-windows" "$P/drive_c/windows/syswow64"
+  done
+  # Profil layer ini selalu C:\users\xuser, Proton memakai steamuser: saling tautan supaya save sama
+  U=$P/drive_c/users
+  if [ -d "$U/steamuser" ] && [ ! -e "$U/xuser" ]; then ln -s steamuser "$U/xuser"
+  elif [ -d "$U/xuser" ] && [ ! -L "$U/xuser" ] && [ ! -e "$U/steamuser" ]; then ln -s xuser "$U/steamuser"; fi
+  [ -e "$P/dosdevices/c:" ] || ln -s ../drive_c "$P/dosdevices/c:"
+  [ -e "$P/dosdevices/z:" ] || ln -s / "$P/dosdevices/z:"
+  echo "$(date +%H:%M:%S) builtin ditautkan; mengimpor desktop.reg"
+  step 75 "Mengimpor registry"
+  wine_ regedit /S "$(winpath "$TOOL/bionic/desktop.reg")"
+  echo "$(date +%H:%M:%S) regedit selesai; menutup wineserver prefix"
+  n=0
+  while [ $n -lt 120 ] && programs_left; do sleep 1; n=$((n + 1)); done
+  stop_wine
+  echo "$(date +%H:%M:%S) desktop.reg selesai"
+  echo "$VERSION" > "$P/.tiny-bionic"
+  echo "prefix siap"
+}
+# Emulator x86 aktif untuk prefix: Wine memilih DLL-nya dari HKLM\Software\Microsoft\Wow64\{amd64,x86} (nama DLL di system32,
+# tanpa path). Seperti Winlator, nilai ini tidak boleh kosong dan selalu mengikuti pilihan sekarang: Cross86 menggantikan FEX
+# (registry + HODLL ke Cross86), FEX dipulihkan saat Cross86 tidak dipilih. Hanya ditulis ulang bila pilihannya berubah.
+# Nilai Wow64\amd64 / Wow64\x86 yang BENAR-BENAR tersimpan di system.reg prefix (bukan hanya penanda .tiny-emu)
+reg_has() { # amd64 x86
+  awk -v a="$1" -v x="$2" '
+    /^\[/ { s = ($0 ~ /^\[Software\\\\Microsoft\\\\Wow64\\\\amd64\]/) ? 1 : (($0 ~ /^\[Software\\\\Microsoft\\\\Wow64\\\\x86\]/) ? 2 : 0); next }
+    s == 1 && $0 == "@=\"" a "\"" { ga = 1 }
+    s == 2 && $0 == "@=\"" x "\"" { gx = 1 }
+    END { exit !(ga && gx) }' "$COMPAT/pfx/system.reg" 2>/dev/null
+}
+# Proton tertentu (mis. build proton-wayland-test) memuat emulator dari nama tetap C:\windows\system32\libarm64ecfex.dll tanpa
+# membaca registry; tanpa FEX di system32 hasilnya status c0000135. Karena itu, saat Cross86 aktif nama-nama FEX dialihkan
+# (symlink) ke DLL Cross86; saat kembali ke FEX tautan alias itu dilepas dan tautan FEX dipulihkan.
+alias_emu() { # nama-fex target-cross86
+  [ -e "$1" ] && [ ! -L "$1" ] && return 0 # berkas asli, jangan ditimpa
+  ln -sf "$2" "$1"
+}
+restore_fex() {
+  for n in libarm64ecfex.dll libwow64fex.dll; do
+    t=$W/system32/$n
+    [ -L "$t" ] || continue
+    case "$(readlink "$t")" in
+      */cross86-import/*) rm -f "$t"; [ -f "$WLIB/wine/aarch64-windows/$n" ] && ln -sf "$WLIB/wine/aarch64-windows/$n" "$t" ;;
+    esac
+  done
+  # FEX diimpor setelah prefix dibuat: tautannya belum ada di system32
+  for n in libarm64ecfex.dll libwow64fex.dll; do
+    [ -e "$W/system32/$n" ] || { [ -f "$WLIB/wine/aarch64-windows/$n" ] && ln -sf "$WLIB/wine/aarch64-windows/$n" "$W/system32/$n"; }
+  done
+  return 0
+}
+# Lokasi DLL FEX yang dimuat Wine dari nama tetap C:\windows\system32\libarm64ecfex.dll (mode ARM64EC) / libwow64fex.dll (WoW64):
+# dicari di paket Wine yang dipakai (semua tata letak), lalu cadangan paket DroidDeck. Ada = path-nya dicetak.
+fex_find() { # nama
+  for _d in "$WLIB/wine/aarch64-windows" "$WD/lib/wine/aarch64-windows" "$WD/arm64-v8a/lib/wine/aarch64-windows" \
+            "$WD/aarch64/lib/wine/aarch64-windows" "$TOOL/fex-orig/lib/wine/aarch64-windows" "$F/lib/wine/aarch64-windows"; do
+    [ -f "$_d/$1" ] && { printf '%s\n' "$_d/$1"; return 0; }
+  done
+  return 1
+}
+# Prefix yang dipakai ulang tidak otomatis punya tautan FEX di system32 (dibuat saat FEX belum ada di paket Wine, atau tautannya
+# putus setelah ganti Proton). Tanpa tautan itu proses ARM64EC gagal: "could not load libarm64ecfex.dll, status c0000135"
+# dan game tidak pernah tersambung ke compositor. Dipanggil di SETIAP peluncuran saat FEX aktif.
+ensure_fex() {
+  for n in libarm64ecfex.dll libwow64fex.dll; do
+    t=$W/system32/$n
+    [ -e "$t" ] && continue # -e salah untuk tautan putus: tautan putus dipasang ulang
+    if src=$(fex_find "$n"); then
+      ln -sf "$src" "$t" && echo "FEX: $n dipasang di system32 -> $src"
+    else
+      echo "PERINGATAN: $n tidak ada di paket Wine maupun cadangan DroidDeck; pilih/impor FEXCore di setelan container"
+    fi
+  done
+  echo "fex build: $(grep -a -o -m1 'FEX-[0-9][0-9.]*[0-9A-Za-z.+-]*' "$W/system32/libarm64ecfex.dll" 2>/dev/null | head -1) (system32: $([ -e "$W/system32/libarm64ecfex.dll" ] && echo ada || echo TIDAK ADA))"
+}
+apply_emulator() {
+  P=$COMPAT/pfx
+  W=$P/drive_c/windows
+  if [ "$EMUL" = cross86 ]; then
+    want="cross86|$TINY_BIONIC_X86EMU_DIR|$TINY_BIONIC_EMU_AMD64|$TINY_BIONIC_EMU_X86"
+    EA=$TINY_BIONIC_EMU_AMD64 EX=$TINY_BIONIC_EMU_X86
+  elif [ "$EMUL" = box ]; then
+    want="box|$TINY_BIONIC_X86EMU_DIR"
+    EA=libarm64ecfex.dll EX=wowbox64.dll
+  else
+    want=fex
+    EA=libarm64ecfex.dll EX=libwow64fex.dll
+  fi
+  if [ "$(cat "$COMPAT/.tiny-emu" 2>/dev/null)" = "$want" ]; then
+    if [ "$EMUL" = fex ]; then ensure_fex; return 0; fi
+    if [ "$EMUL" = box ]; then ensure_fex; ln -sf "$TINY_BIONIC_X86EMU_DIR/aarch64-windows/wowbox64.dll" "$W/system32/wowbox64.dll"; return 0; fi
+    # Cross86: penanda cocok saja belum cukup; registry dan alias harus ada (penanda bisa tertulis walau regedit gagal)
+    if reg_has "$EA" "$EX" && [ -e "$W/system32/libarm64ecfex.dll" ] && [ -e "$W/system32/libwow64fex.dll" ]; then return 0; fi
+    echo "emulator x86: penanda Cross86 cocok tetapi registry/alias belum lengkap; dipasang ulang"
+  fi
+  if [ "$EMUL" = cross86 ]; then
+    echo "emulator x86: memasang Cross86 ($TINY_BIONIC_X86EMU_DIR)"
+    link_dir "$TINY_BIONIC_X86EMU_DIR/aarch64-windows" "$W/system32"
+    link_dir "$TINY_BIONIC_X86EMU_DIR/i386-windows" "$W/syswow64"
+    alias_emu "$W/system32/libarm64ecfex.dll" "$TINY_BIONIC_X86EMU_DIR/aarch64-windows/$EA"
+    alias_emu "$W/system32/libwow64fex.dll" "$TINY_BIONIC_X86EMU_DIR/aarch64-windows/$EX"
+    echo "alias FEX -> Cross86: libarm64ecfex.dll=$EA libwow64fex.dll=$EX"
+  elif [ "$EMUL" = box ]; then
+    echo "x86 emulator: Box (32-bit), FEX (64-bit)"
+    restore_fex
+    ensure_fex
+    ln -sf "$TINY_BIONIC_X86EMU_DIR/aarch64-windows/wowbox64.dll" "$W/system32/wowbox64.dll"
+  else
+    echo "emulator x86: kembali ke FEX (tautan Cross86 dilepas)"
+    for f in "$W"/system32/cross86-* "$W"/syswow64/cross86-*; do [ -L "$f" ] && rm -f "$f"; done
+    restore_fex
+    ensure_fex
+  fi
+  printf 'Windows Registry Editor Version 5.00\r\n\r\n[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Wow64\\amd64]\r\n@="%s"\r\n\r\n[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Wow64\\x86]\r\n@="%s"\r\n' \
+    "$EA" "$EX" > "$COMPAT/emulator.reg"
+  wine_ regedit /S "$(winpath "$COMPAT/emulator.reg")"
+  echo "Wow64 amd64=$EA x86=$EX"
+  n=0
+  while [ $n -lt 120 ] && programs_left; do sleep 1; n=$((n + 1)); done
+  stop_wine
+  if [ "$EMUL" = cross86 ] && ! reg_has "$EA" "$EX"; then
+    echo "PERINGATAN: registry Wow64 tidak tercatat di system.reg setelah regedit; penanda emulator tidak ditulis"
+    return 0
+  fi
+  echo "$want" > "$COMPAT/.tiny-emu"
+}
+# Startup selection: edit service Start values in system.reg while wineserver is not running
+apply_startup() {
+  R=$COMPAT/pfx/system.reg
+  [ -f "$R" ] || return 0
+  awk -v mode="${TINY_BIONIC_STARTUP:-normal}" '
+    BEGIN {
+      n = split("BITS:3 Eventlog:2 FontCache:3 FontCache3.0.0.0:3 HTTP:3 LanmanServer:3 MountMgr:2 MSIServer:3 NDIS:2 nsiproxy:3 PlugPlay:2 RpcSs:3 scardsvr:3 Schedule:3 SharedGpuResources:2 Spooler:3 StiSvc:3 TermService:3 TrkWks:3 W32Time:3 winebus:2 winehid:2 Winmgmt:3 wuauserv:3", a, " ")
+      # RpcSs (COM/OLE), nsiproxy (network) and SharedGpuResources (DXVK) are never disabled: games hang without them
+      m = split("bits lanmanserver schedule spooler stisvc termservice trkwks w32time wuauserv scardsvr http msiserver", e, " ")
+      for (i = 1; i <= m; i++) optional[e[i]] = 1
+      m = split("eventlog fontcache fontcache3.0.0.0 ndis winmgmt", g, " ")
+      for (i = 1; i <= m; i++) extra[g[i]] = 1
+      for (i = 1; i <= n; i++) { split(a[i], b, ":"); k = tolower(b[1]); v = b[2]
+        if (mode == "essential" && (k in optional)) v = 4
+        if (mode == "aggressive" && ((k in optional) || (k in extra))) v = 4
+        want[k] = v }
+    }
+    /^\[/ { svc = ""; l = tolower($0)
+      if (l ~ /^\[system\\\\(currentcontrolset|controlset00[12])\\\\services\\\\[^\\]+\]/) { sub(/\].*/, "", l); sub(/.*\\/, "", l); svc = l } }
+    svc in want && /^"Start"=dword:/ { printf "\"Start\"=dword:%08x\n", want[svc]; next }
+    { print }' "$R" > "$R.tiny" && mv "$R.tiny" "$R"
+  echo "startup selection: ${TINY_BIONIC_STARTUP:-normal} (RpcSs stays enabled)"
+}
+# Native Windows components: copy the enabled DLLs, restore builtins for disabled ones
+apply_wincomponents() {
+  D=${TINY_BIONIC_WINCOMP_DIR:-}
+  [ -n "$D" ] || return 0
+  W=$COMPAT/pfx/drive_c/windows
+  M=$COMPAT/.tiny-wincomp
+  if [ -f "$M" ]; then
+    while IFS= read -r f; do
+      rm -f "$W/$f"
+      case $f in system32/*) a=aarch64-windows ;; *) a=i386-windows ;; esac
+      [ ! -f "$WLIB/wine/$a/${f#*/}" ] || ln -s "$WLIB/wine/$a/${f#*/}" "$W/$f"
+    done < "$M"
+    rm -f "$M"
+  fi
+  for d in system32 syswow64; do
+    for src in "$D/$d"/*; do
+      [ -f "$src" ] || continue
+      rm -f "$W/$d/${src##*/}"
+      cp "$src" "$W/$d/${src##*/}" && echo "$d/${src##*/}" >> "$M"
+    done
+  done
+  o=$(cat "$D/overrides" 2>/dev/null)
+  [ -z "$o" ] || export WINEDLLOVERRIDES="$WINEDLLOVERRIDES;$o=n,b"
+}
+[ -z "${TINY_BIONIC_CPU_MASK:-}" ] || taskset -p "$TINY_BIONIC_CPU_MASK" $$ || echo "CPU affinity could not be set"
+
 # Driver audio Wine di registry prefix (HKCU\Software\Wine\Drivers\Audio): alsa untuk Direct Sound, pulse untuk PulseAudio.
 # Tanpa ini Wine mencoba pulse dahulu dan Direct Sound tidak pernah dipakai. Hanya ditulis ulang bila pilihannya berubah.
 apply_audio() {
