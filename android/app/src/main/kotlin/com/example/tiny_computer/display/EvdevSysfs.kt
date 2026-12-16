@@ -91,4 +91,56 @@ object EvdevSysfs {
             emptyList()
         }
     }
+
+    /**
+     * Versi untuk Wine bionic (tanpa proot): pohon di <root>/sys/evdev-bionic yang dialihkan oleh libtinydevdir
+     * lewat FAKE_EVDEV_SYSFS_DIR. Symlink harus relatif agar tetap berada di dalam pohon. null jika gagal.
+     */
+    fun prepareBionic(root: File): String? {
+        val base = File(root, "sys/evdev-bionic")
+        return try {
+            base.deleteRecursively()
+            fun write(path: String, text: String) = File(base, path).apply { parentFile?.mkdirs() }.writeText(text)
+            fun link(path: String, target: String) {
+                val file = File(base, path).apply { parentFile?.mkdirs() }
+                val up = "../".repeat(path.count { it == '/' })
+                Os.symlink(up + target, file.path)
+            }
+            for (n in 0 until 4) {
+                val input = "sys/devices/droidinput/input$n"
+                val event = "$input/event$n"
+                val name = "Xbox 360 Controller ($n)"
+                val dev = "$MAJOR:${64 + n}"
+                val ev = "b"
+                val key = "7cdb000000000000 0 0 0 0"
+                val abs = "3003f"
+                write("$input/uevent", "PRODUCT=3/45e/28e/110\nNAME=\"$name\"\nPHYS=\"usb-fakeinput/input$n\"\n" +
+                    "UNIQ=\"\"\nPROP=0\nEV=$ev\nKEY=$key\nABS=$abs\n")
+                write("$input/name", "$name\n")
+                write("$input/phys", "usb-fakeinput/input$n\n")
+                write("$input/uniq", "\n")
+                write("$input/id/bustype", "0003\n")
+                write("$input/id/vendor", "045e\n")
+                write("$input/id/product", "028e\n")
+                write("$input/id/version", "0110\n")
+                write("$input/capabilities/ev", "$ev\n")
+                write("$input/capabilities/key", "$key\n")
+                write("$input/capabilities/abs", "$abs\n")
+                write("$event/uevent", "MAJOR=$MAJOR\nMINOR=${64 + n}\nDEVNAME=input/event$n\n")
+                write("$event/dev", "$dev\n")
+                link("$input/subsystem", "sys/class/input")
+                link("$event/subsystem", "sys/class/input")
+                link("$event/device", input)
+                link("sys/class/input/input$n", input)
+                link("sys/class/input/event$n", event)
+                link("sys/dev/char/$dev", event)
+                write("run/udev/data/c$dev", "I:1\nE:ID_INPUT=1\nE:ID_INPUT_JOYSTICK=1\nE:ID_BUS=usb\n" +
+                    "E:ID_VENDOR_ID=045e\nE:ID_MODEL_ID=028e\nE:ID_REVISION=0110\n")
+            }
+            base.absolutePath
+        } catch (e: Exception) {
+            Log.w(TAG, "tidak bisa membuat sysfs evdev bionic: $e")
+            null
+        }
+    }
 }

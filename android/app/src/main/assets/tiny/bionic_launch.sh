@@ -732,13 +732,14 @@ pad_del() { printf '"%s"=-\r\n' "$1"; }
 apply_pad() {
   [ -f "$COMPAT/pfx/system.reg" ] || return 0
   want="$PADBACKEND|$XIN|$XEXCL"
+  [ "$PADBACKEND" = evdev ] && want="$want|nosdl"  # paksa tulis ulang registry lama (SDL masih aktif)
   if [ "$(cat "$COMPAT/.tiny-pad" 2>/dev/null)" = "$want" ]; then echo "pad: registry sudah $want"; return 0; fi
   # tidak ada yang diubah dari bawaan dan tidak pernah ditulis: tidak perlu menyalakan wine hanya untuk menghapus kunci
   if [ "$want" = "auto|on|0" ] && [ ! -f "$COMPAT/.tiny-pad" ]; then return 0; fi
   {
     printf 'Windows Registry Editor Version 5.00\r\n\r\n[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\winebus]\r\n'
     case "$PADBACKEND" in
-      evdev)  pad_dw DisableHidraw 1; pad_dw DisableInput 0; pad_dw "Enable SDL" 1 ;;
+      evdev)  pad_dw DisableHidraw 1; pad_dw DisableInput 0; pad_dw "Enable SDL" 0 ;;
       hidraw) pad_dw DisableHidraw 0; pad_dw DisableInput 1; pad_dw "Enable SDL" 0 ;;
       sdl)    pad_dw DisableHidraw 1; pad_dw DisableInput 1; pad_dw "Enable SDL" 1 ;;
       *)      pad_del DisableHidraw; pad_del DisableInput; pad_del "Enable SDL" ;;
