@@ -42,7 +42,9 @@ class BionicSettings(val id: String) {
     /** normal | essential | aggressive */
     var startup by str("bionicStartup", "startup", "normal")
     /** Comma-separated ids of native Windows components. */
-    var winComponents by str("bionicWinComponents", "winComponents")
+    var winComponents by str("bionicWinComponents", "winComponents", "direct3d,vcrun2010")
+    /** Variabel lingkungan `K=V K=V` (seperti Container Winlator); menimpa bawaan, ditimpa env shortcut. */
+    var envVars by str("bionicEnvVars", "envVars", BionicEnv.DEFAULT)
     var fexPreset by str("bionicFexPreset", "fexPreset")
     var fexCustom by str("bionicFexCustom", "fexCustom")
     /** Id Turnip Android; kosong = ikut pilihan shortcut/global. */
@@ -82,10 +84,6 @@ class BionicSettings(val id: String) {
     var audioBufferMs: Int
         get() = TinyPrefs.getInt(k("bionicAudioBuf", "audioBuf"), 0)
         set(v) = TinyPrefs.setInt(k("bionicAudioBuf", "audioBuf"), v)
-    /** Hidupkan mikrofon Android otomatis saat game dimulai (Direct Sound, perlu izin RECORD_AUDIO). */
-    var micAuto by bool("bionicMicAuto", "micAuto", false)
-    /** Monitor realtime (mik -> speaker) otomatis bersama mikrofon. */
-    var micMonitorAuto by bool("bionicMicMonitor", "micMon", false)
     var dxvkAsyncCache by bool("bionicDxvkAsyncCache", "dxvkAsyncCache", false)
 }
 

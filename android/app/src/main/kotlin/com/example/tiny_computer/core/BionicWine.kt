@@ -475,6 +475,8 @@ object BionicWine {
         }
         // preset FEX dari setelan bionic (kosong = bawaan skrip); env shortcut di bawah tetap menimpanya
         if (emuDir == null) env += BionicFex.env(bc) // preset FEX_* hanya berlaku bila FEX yang dipakai
+        // env container (seperti Winlator); TINY_* dilewati karena sisi aplikasi hanya membacanya dari env shortcut
+        env += envPairs(bc.envVars).filterNot { it.first.startsWith("TINY_") }
         // env shortcut terakhir: menimpa bawaan di atas (mis. TINY_BIONIC_GFX=zink, FEX_*, WINEDEBUG)
         env += envPairs(ShortcutRunner.effectiveEnv(app, s))
 

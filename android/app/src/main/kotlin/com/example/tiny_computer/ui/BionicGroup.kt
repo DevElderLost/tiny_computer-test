@@ -10,6 +10,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.platform.LocalContext
 import com.example.tiny_computer.core.BionicContainers
+import com.example.tiny_computer.core.BionicEnv
 import com.example.tiny_computer.core.BionicFex
 import com.example.tiny_computer.core.BionicImport
 import com.example.tiny_computer.core.BionicSettings
@@ -125,6 +126,15 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit) {
     var cpu by remember { mutableStateOf(bc.cpuList) }
     var startup by remember { mutableStateOf(bc.startup) }
     var winComp by remember { mutableStateOf(bc.winComponents) }
+    var envVars by remember { mutableStateOf(bc.envVars) }
+    // saklar yang punya variabel padanan ikut menulis ke daftar env, supaya keduanya tidak bertentangan
+    fun syncEnv(name: String, value: String) {
+        val map = BionicEnv.parse(envVars)
+        if (name !in map) return
+        map[name] = value
+        envVars = BionicEnv.join(map)
+        bc.envVars = envVars
+    }
     var glDrv by remember { mutableStateOf(bc.glDriver) }
     var esync by remember { mutableStateOf(bc.esync) }
     var ntsync by remember { mutableStateOf(bc.ntsync) }
@@ -137,8 +147,6 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit) {
     var audioApi by remember { mutableStateOf(bc.audioApi) }
     var oboeBuf by remember { mutableStateOf(bc.oboeBuffer) }
     var pulseLat by remember { mutableStateOf(bc.pulseLatency) }
-    var micAuto by remember { mutableStateOf(bc.micAuto) }
-    var micMon by remember { mutableStateOf(bc.micMonitorAuto) }
 
     DeckGroup(
         if (id == BionicContainers.DEFAULT) "Container Default" else "Container: $name",
@@ -303,14 +311,14 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit) {
             ),
             glDrv,
         ) { glDrv = it; bc.glDriver = it }
-        DeckToggleRow("Mesa GL thread", "mesa_glthread + GALLIUM_THREAD: offloads OpenGL calls to a thread; can help CPU-bound OpenGL games, can break some.", glThread) {
-            glThread = it; bc.glThread = it
+        DeckToggleRow("Mesa GL thread", "mesa_glthread + GALLIUM_THREAD: offloads OpenGL calls to a thread; can help CPU-bound OpenGL games, can break some.", BionicEnv.parse(envVars)["mesa_glthread"]?.let { it == "true" } ?: glThread) {
+            glThread = it; bc.glThread = it; syncEnv("mesa_glthread", if (it) "true" else "false")
         }
-        DeckToggleRow("ESYNC", "WINEESYNC=1: eventfd synchronisation, lighter than server round-trips (default on).", esync) { esync = it; bc.esync = it }
+        DeckToggleRow("ESYNC", "WINEESYNC=1: eventfd synchronisation, lighter than server round-trips (default on).", BionicEnv.parse(envVars)["WINEESYNC"]?.let { it == "1" } ?: esync) { esync = it; bc.esync = it; syncEnv("WINEESYNC", if (it) "1" else "0") }
         DeckToggleRow("NTSYNC (user-space)", "WINENTSYNC=1: Wine NT sync in user space (Android has no /dev/ntsync). Default on.", ntsync) { ntsync = it; bc.ntsync = it }
-        DeckToggleRow("Fast yield", "WINE_FAST_YIELD=1: cheaper sched_yield, less CPU use in busy-wait loops.", fastYield) { fastYield = it; bc.fastYield = it }
-        DeckToggleRow("Offscreen check 100 ms", "WINE_OFFSCREEN_CHECK_MS=100: checks offscreen windows less often (Proton builds that support it).", offscreen) {
-            offscreen = it; bc.offscreenCheck = it
+        DeckToggleRow("Fast yield", "WINE_FAST_YIELD=1: cheaper sched_yield, less CPU use in busy-wait loops.", BionicEnv.parse(envVars)["WINE_FAST_YIELD"]?.let { it == "1" } ?: fastYield) { fastYield = it; bc.fastYield = it; syncEnv("WINE_FAST_YIELD", if (it) "1" else "0") }
+        DeckToggleRow("Offscreen check 100 ms", "WINE_OFFSCREEN_CHECK_MS=100: checks offscreen windows less often (Proton builds that support it).", BionicEnv.parse(envVars)["WINE_OFFSCREEN_CHECK_MS"]?.let { it != "0" } ?: offscreen) {
+            offscreen = it; bc.offscreenCheck = it; syncEnv("WINE_OFFSCREEN_CHECK_MS", if (it) "100" else "0")
         }
         DeckChoiceRow(
             "Wine log level", "Less logging is lighter: Off = WINEDEBUG=-all. Crash map adds +seh +loaddll (heavy). Default: errors + waylanddrv warnings. Shortcut env WINEDEBUG=... overrides.",
@@ -352,15 +360,7 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit) {
             listOf(0 to "Default") + listOf(20, 30, 40, 60, 80, 120).map { it to "$it ms" },
             audioBuf,
         ) { audioBuf = it; bc.audioBufferMs = it }
-        DeckToggleRow(
-            "Microphone on at start (Direct Sound)",
-            "Streams the Android microphone to Wine (ALSA tinymic, 48 kHz mono). Needs the RECORD_AUDIO permission; it can also be switched during the game in the session menu, tab Sound.",
-            micAuto,
-        ) { micAuto = it; bc.micAuto = it }
-        DeckToggleRow(
-            "Real-time mic monitor", "Plays the microphone through the speaker/headphones while it is on (use headphones to avoid feedback).",
-            micMon,
-        ) { micMon = it; bc.micMonitorAuto = it }
+        BionicEnvEditor(envVars) { envVars = it; bc.envVars = it }
         note?.let { DeckNote(it) }
         DeckActionRow("Reset prefix", "Deletes this container's prefix (its game data is lost); it is recreated on the next launch.", "Reset") {
             if (busy != null) return@DeckActionRow

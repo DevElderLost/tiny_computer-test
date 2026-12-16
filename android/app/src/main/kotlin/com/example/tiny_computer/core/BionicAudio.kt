@@ -1,9 +1,10 @@
 package com.example.tiny_computer.core
 
-import android.Manifest
 import android.content.Context
-import android.content.pm.PackageManager
 import android.util.Log
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.setValue
 import java.io.File
 
 /**
@@ -19,11 +20,22 @@ object BionicAudio {
     const val PLUGIN_ASSET = "bionic/directsound/libasound_module_pcm_tinyaudio.so"
     private const val PLUGIN_NAME = "libasound_module_pcm_tinyaudio.so"
 
-    @Volatile var activeApp: String? = null
+    /** State Compose: side panel ikut digambar ulang saat server bionic siap atau dilepas. */
+    var activeApp by mutableStateOf<String?>(null)
         private set
 
     /** Direct Sound sedang dipakai oleh aplikasi bionic [app] (mik/monitor lewat [SoundControl] memakai server ini). */
-    fun activeFor(app: String?): Boolean = app != null && app == activeApp && TinyAudio.running
+    fun activeFor(app: String?): Boolean {
+        val active = activeApp ?: return false
+        // app == null: side panel dibuka dari layar desktop saat game bionic masih berjalan
+        return (app == null || app == active) && TinyAudio.running
+    }
+
+    /** Game bionic sudah berakhir: matikan mik/monitor dan kembalikan side panel ke jalur biasa. */
+    fun release() {
+        activeApp = null
+        SoundControl.releaseBionicMic()
+    }
 
     fun pluginAvailable(ctx: Context): Boolean = runCatching { ctx.assets.open(PLUGIN_ASSET).close(); true }.getOrDefault(false)
 
@@ -87,13 +99,6 @@ object BionicAudio {
         if (!TinyAudio.start(buffer)) { Log.w(TAG, "server audio gagal start"); return null }
         if (!TinyAudio.startMic(mic)) Log.w(TAG, "server mik gagal start (suara tetap jalan)")
         activeApp = appId
-        if (bc.micAuto) {
-            if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) == PackageManager.PERMISSION_GRANTED) {
-                if (TinyAudio.setMicEnabled(true)) {
-                    SoundControl.bionicMicState(on = true, monitor = bc.micMonitorAuto && TinyAudio.setMicMonitor(true))
-                }
-            } else Log.w(TAG, "mik otomatis: izin RECORD_AUDIO belum diberikan")
-        }
         return envFor(conf, sock, mic)
     }
 

@@ -77,8 +77,13 @@ object SoundControl {
     /** Wine bionic (Direct Sound): mik/monitor dikendalikan lewat server tinyaudio, bukan pulseaudio/guest. */
     private var bionicMode = false
 
-    /** Dipanggil [BionicAudio] saat mik dinyalakan otomatis saat game dimulai. */
-    fun bionicMicState(on: Boolean, monitor: Boolean) { bionicMode = true; micOn = on; monitorOn = on && monitor }
+    /** Dipanggil [BionicAudio.release]; mik jalur PulseAudio tidak disentuh. */
+    fun releaseBionicMic() {
+        if (!bionicMode) return
+        bionicMode = false
+        TinyAudio.setMicEnabled(false) // sekaligus mematikan monitor
+        micOn = false; monitorOn = false
+    }
 
     /** Hidupkan mikrofon; false bila ditolak (mode Direct, atau izin RECORD_AUDIO belum diberikan). */
     fun startMic(ctx: Context, app: String? = null): Boolean {
@@ -88,6 +93,7 @@ object SoundControl {
                 ctx.findActivity()?.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 2)
                 return false
             }
+            if (micOn && !bionicMode) stopMic(ctx) // lepas mik PulseAudio yang masih menyala
             if (!TinyAudio.setMicEnabled(true)) return false
             bionicMode = true; micOn = true
             return true

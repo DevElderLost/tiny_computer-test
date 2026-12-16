@@ -1448,6 +1448,9 @@ fi
         }, "tiny-stop").start()
     }
 
+    /** Proses Wine bionic terakhir; saat berakhir, mik side panel dilepas. */
+    @Volatile private var bionicProc: Process? = null
+
     private fun launchAppLocked(ctx: Context, appId: String) {
         val myEpoch = epoch
         // Pengaturan Display server berubah sejak sesi ini dimulai dan tidak ada aplikasi yang berjalan: buang sesi lama
@@ -1591,6 +1594,7 @@ fi
             LaunchLog.write(appLog, "launch", "Wine bionic (${BionicContainers.forApp(ctx, appId).gfx}, container ${BionicContainers.forApp(ctx, appId).id}), tanpa proot; log: Download/Wayland-logs/bionic-<waktu>.log")
             spawnDetached(bionic, "TinyApp-$appId")
         } else spawnDetached(appProotScript(ctx, script, killOnExit = false, log = appLog), "TinyApp-$appId")
+        if (bionic != null) bionicProc = proc
         synchronized(appProcs) {
             appProcs.removeAll { !it.isAlive }
             appProcs.add(proc)
@@ -1616,6 +1620,7 @@ fi
         watch("tiny-app-wait-$appId") {
             val code = runCatching { proc.waitFor() }.getOrDefault(-1)
             pids.remove(proc)
+            if (bionicProc === proc) { bionicProc = null; BionicAudio.release() }
             LaunchLog.write(appLog, "exit", "$appId keluar dengan kode $code")
             // galat dalam 5 detik pertama = gagal start; appSession null = kita sendiri yang mematikannya
             if (code != 0 && SystemClock.elapsedRealtime() - startedAt < 5000 && appSession != null) lastFailedApp = appId
@@ -1657,6 +1662,8 @@ fi
             g.destroyForcibly()
         }
         runCatching { BionicWine.killAll() } // wineserver bionic melepas diri dari pohon proses peluncur
+        bionicProc = null
+        BionicAudio.release()
         // Sesi Shortcut di atas X++: server X hidup di proses aplikasi, bukan di proot, jadi dimatikan di sini (setelah
         // kliennya dikirimi sinyal) dan soketnya dihapus. Desktop X++ ([desktopIsXpp]) dimatikan oleh shutdownDesktop.
         if (appSessionXpp) {

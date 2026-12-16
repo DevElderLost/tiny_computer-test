@@ -633,12 +633,41 @@ apply_startup() {
     { print }' "$R" > "$R.tiny" && mv "$R.tiny" "$R"
   echo "startup selection: ${TINY_BIONIC_STARTUP:-normal} (RpcSs stays enabled)"
 }
+# Registry DirectSound: ditambahkan saat directsound native, dihapus hanya bila dulu kita yang menambahkan
+apply_dsound_reg() {
+  R=$D/dsound.reg
+  K=$COMPAT/.tiny-dsound
+  [ -f "$R" ] && [ -f "$COMPAT/pfx/system.reg" ] || return 0
+  if grep -q FilterData "$R"; then
+    [ ! -f "$K" ] || return 0
+    on=1
+  else
+    [ -f "$K" ] || return 0
+    on=0
+  fi
+  cp "$R" "$COMPAT/dsound.reg"
+  wine_ regedit /S "$(winpath "$COMPAT/dsound.reg")"
+  n=0
+  while [ $n -lt 120 ] && programs_left; do sleep 1; n=$((n + 1)); done
+  stop_wine
+  if [ $on = 1 ]; then : > "$K"; else rm -f "$K"; fi
+}
 # Native Windows components: copy the enabled DLLs, restore builtins for disabled ones
 apply_wincomponents() {
   D=${TINY_BIONIC_WINCOMP_DIR:-}
   [ -n "$D" ] || return 0
   W=$COMPAT/pfx/drive_c/windows
   M=$COMPAT/.tiny-wincomp
+  sel="$(cat "$D/stamp" 2>/dev/null)|$VERSION"
+  same=0
+  if [ "$(cat "$M.sel" 2>/dev/null)" = "$sel" ]; then
+    same=1
+    # prefix bisa ditautkan ulang ke builtin: semua berkas yang dipasang harus masih berkas biasa
+    if [ -f "$M" ]; then
+      while IFS= read -r f; do [ -f "$W/$f" ] && [ ! -L "$W/$f" ] || { same=0; break; }; done < "$M"
+    fi
+  fi
+  if [ $same = 0 ]; then
   if [ -f "$M" ]; then
     while IFS= read -r f; do
       rm -f "$W/$f"
@@ -654,6 +683,9 @@ apply_wincomponents() {
       cp "$src" "$W/$d/${src##*/}" && echo "$d/${src##*/}" >> "$M"
     done
   done
+  echo "$sel" > "$M.sel"
+  fi
+  apply_dsound_reg
   o=$(cat "$D/overrides" 2>/dev/null)
   [ -z "$o" ] || export WINEDLLOVERRIDES="$WINEDLLOVERRIDES;$o=n,b"
 }
