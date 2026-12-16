@@ -428,6 +428,10 @@ object BionicWine {
             env += "TINY_BIONIC_PREPARE_STATUS" to prepareStatus.absolutePath
         }
         env += "TINY_BIONIC_GFX" to gfx
+        // pad (logika Winlator): backend winebus, XInput mati/nyala, XInput eksklusif; env shortcut di bawah menimpanya
+        env += "TINY_BIONIC_PAD_BACKEND" to bc.padBackend
+        env += "TINY_BIONIC_XINPUT" to if (bc.xinputEnabled) "on" else "off"
+        env += "TINY_BIONIC_XINPUT_EXCLUSIVE" to if (bc.exclusiveXInput) "1" else "0"
         // env shortcut ditambahkan sesudah ini, jadi TINY_BIONIC_FORCESYNC=0/1 di shortcut menimpa pengaturan global
         if (gfx == GFX_WAYLAND) env += "TINY_BIONIC_FORCESYNC" to if (bc.waylandForceSync) "1" else "0"
         // adapter Vulkan Wayland dari Winlator-Ludashi (KGSL poll, forcesync) menggantikan adapter paket DroidDeck

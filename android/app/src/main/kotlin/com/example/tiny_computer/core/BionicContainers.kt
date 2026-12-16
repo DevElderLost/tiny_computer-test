@@ -81,6 +81,12 @@ class BionicSettings(val id: String) {
         get() = TinyPrefs.getInt(k("bionicAudioBuf", "audioBuf"), 0)
         set(v) = TinyPrefs.setInt(k("bionicAudioBuf", "audioBuf"), v)
     var dxvkAsyncCache by bool("bionicDxvkAsyncCache", "dxvkAsyncCache", false)
+    /** Backend pad winebus: auto (bawaan Wine) | evdev (/dev/input) | hidraw (/dev/hidraw*) | sdl (hanya SDL). Env shortcut TINY_BIONIC_PAD_BACKEND menimpa. */
+    var padBackend by str("bionicPadBackend", "padBackend", "auto")
+    /** false = XInput dimatikan (pad hanya terlihat sebagai HID/DirectInput), seperti "Disable XInput" Winlator. Env shortcut TINY_BIONIC_XINPUT=on/off menimpa. */
+    var xinputEnabled by bool("bionicXinput", "xinput", true)
+    /** Exclusive XInput Winlator: joystick disembunyikan dari DirectInput supaya game hanya memakai XInput. Env shortcut TINY_BIONIC_XINPUT_EXCLUSIVE=0/1 menimpa. */
+    var exclusiveXInput by bool("bionicXinputExclusive", "xinputExcl", false)
 }
 
 object BionicContainers {

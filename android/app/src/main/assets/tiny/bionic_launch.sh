@@ -345,6 +345,17 @@ if [ "${TINY_BIONIC_DEVDIR:-}" != off ] && [ -f "${TINY_BIONIC_DEVDIR_LIB:-/none
   export FAKE_BIONIC_DEVDIR=1
   echo "pad: pengalihan /dev/input aktif ($TINY_BIONIC_DEVDIR_LIB)"
 fi
+# Pad (logika Winlator): backend winebus, "Disable XInput" dan "Exclusive XInput". Nilai bawaan = perilaku lama (tidak mengubah apa pun).
+PADBACKEND=${TINY_BIONIC_PAD_BACKEND:-auto}
+case "$PADBACKEND" in evdev|hidraw|sdl) ;; *) PADBACKEND=auto ;; esac
+case "${TINY_BIONIC_XINPUT:-on}" in off|0|false|no) XIN=off ;; *) XIN=on ;; esac
+case "${TINY_BIONIC_XINPUT_EXCLUSIVE:-0}" in 1|on|true|yes) XEXCL=1 ;; *) XEXCL=0 ;; esac
+[ "$XIN" = off ] && XEXCL=0
+if [ "$XIN" = off ]; then
+  # SDL tidak lagi menganggap pad X360 sebagai game controller: winebus membuatnya HID biasa, tanpa perangkat winexinput (IG_)
+  export SDL_GAMECONTROLLER_IGNORE_DEVICES="${SDL_GAMECONTROLLER_IGNORE_DEVICES:+$SDL_GAMECONTROLLER_IGNORE_DEVICES,}0x045e/0x028e"
+fi
+echo "pad: backend=$PADBACKEND xinput=$XIN xinput-eksklusif=$XEXCL"
 PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$FAKEINPUT
 if [ "$WD" = "$F" ]; then
   wine_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$LINKER" "$WLIB/wine/aarch64-unix/wine" "$@"; }
@@ -714,6 +725,40 @@ apply_audio() {
   echo "$want" > "$COMPAT/.tiny-audio"
   echo "audio: registry Wine Audio=$v"
 }
+# Opsi pad di registry prefix: winebus (backend + Map Controllers) dan DirectInput\Joysticks (Exclusive XInput).
+# Hanya ditulis ulang bila kombinasinya berubah; nilai bawaan menghapus kuncinya (kembali ke bawaan Wine).
+pad_dw() { printf '"%s"=dword:%08x\r\n' "$1" "$2"; }
+pad_del() { printf '"%s"=-\r\n' "$1"; }
+apply_pad() {
+  [ -f "$COMPAT/pfx/system.reg" ] || return 0
+  want="$PADBACKEND|$XIN|$XEXCL"
+  if [ "$(cat "$COMPAT/.tiny-pad" 2>/dev/null)" = "$want" ]; then echo "pad: registry sudah $want"; return 0; fi
+  # tidak ada yang diubah dari bawaan dan tidak pernah ditulis: tidak perlu menyalakan wine hanya untuk menghapus kunci
+  if [ "$want" = "auto|on|0" ] && [ ! -f "$COMPAT/.tiny-pad" ]; then return 0; fi
+  {
+    printf 'Windows Registry Editor Version 5.00\r\n\r\n[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\winebus]\r\n'
+    case "$PADBACKEND" in
+      evdev)  pad_dw DisableHidraw 1; pad_dw DisableInput 0; pad_dw "Enable SDL" 1 ;;
+      hidraw) pad_dw DisableHidraw 0; pad_dw DisableInput 1; pad_dw "Enable SDL" 0 ;;
+      sdl)    pad_dw DisableHidraw 1; pad_dw DisableInput 1; pad_dw "Enable SDL" 1 ;;
+      *)      pad_del DisableHidraw; pad_del DisableInput; pad_del "Enable SDL" ;;
+    esac
+    if [ "$XIN" = off ]; then pad_dw "Map Controllers" 0; else pad_del "Map Controllers"; fi
+    printf '\r\n[HKEY_CURRENT_USER\\Software\\Wine\\DirectInput\\Joysticks]\r\n'
+    # nama instance DirectInput = nama produk HID pad (identitas X360 fakeinput atau SDL) dan nama gamepad Winlator
+    for n in "Xbox 360 Controller" "Xbox 360 Controller (0)" "Xbox 360 Controller (1)" "Xbox 360 Controller (2)" "Xbox 360 Controller (3)" \
+             "Microsoft X-Box 360 pad" "X360 Controller" "Controller (XBOX 360 For Windows)" \
+             "Generic HID Gamepad 0" "Generic HID Gamepad 1" "Generic HID Gamepad 2" "Generic HID Gamepad 3"; do
+      if [ "$XEXCL" = 1 ]; then printf '"%s"="disabled"\r\n' "$n"; else printf '"%s"=-\r\n' "$n"; fi
+    done
+  } > "$COMPAT/pad.reg"
+  wine_ regedit /S "$(winpath "$COMPAT/pad.reg")"
+  n=0
+  while [ $n -lt 120 ] && programs_left; do sleep 1; n=$((n + 1)); done
+  stop_wine
+  echo "$want" > "$COMPAT/.tiny-pad"
+  echo "pad: registry winebus/DirectInput diperbarui ($want)"
+}
 echo "$(date +%H:%M:%S) menyiapkan prefix"
 step 5 "Memeriksa prefix"
 prepare_prefix
@@ -722,6 +767,7 @@ apply_emulator
 apply_wincomponents
 apply_startup
 apply_audio
+apply_pad
 echo "$(date +%H:%M:%S) prefix siap dipakai"
 # Hanya persiapan (dipanggil aplikasi sebelum layar dibuka): berhenti di sini, program tidak dijalankan
 if [ -n "${TINY_BIONIC_PREPARE_ONLY:-}" ]; then step 100 "Selesai"; exit 0; fi

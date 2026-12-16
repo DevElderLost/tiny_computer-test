@@ -128,6 +128,9 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit) {
     var envVars by remember { mutableStateOf(bc.envVars) }
     var glDrv by remember { mutableStateOf(bc.glDriver) }
     var ntsync by remember { mutableStateOf(bc.ntsync) }
+    var padBackend by remember { mutableStateOf(bc.padBackend) }
+    var xinputOn by remember { mutableStateOf(bc.xinputEnabled) }
+    var xinputExcl by remember { mutableStateOf(bc.exclusiveXInput) }
     var wineDebug by remember { mutableStateOf(bc.wineDebug) }
     var audioDrv by remember { mutableStateOf(bc.audioDriver) }
     var audioBuf by remember { mutableStateOf(bc.audioBufferMs) }
@@ -299,6 +302,26 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit) {
             glDrv,
         ) { glDrv = it; bc.glDriver = it }
         DeckToggleRow("NTSYNC (user-space)", "WINENTSYNC=1: Wine NT sync in user space (Android has no /dev/ntsync). Default on.", ntsync) { ntsync = it; bc.ntsync = it }
+        DeckChoiceRow(
+            "Controller backend (winebus)",
+            "Which Wine bus reads the virtual pad. Auto = Wine default (SDL + evdev + hidraw). evdev = /dev/input only. hidraw = /dev/hidraw* only (Steam Deck pad mode). " +
+                "SDL only = no evdev/hidraw. evdev needs a fake sysfs, so on direct Wayland SDL is the one that usually works. Applies on the next launch. " +
+                "Shortcut env TINY_BIONIC_PAD_BACKEND=auto|evdev|hidraw|sdl overrides.",
+            listOf("auto" to "Auto", "evdev" to "evdev", "hidraw" to "hidraw", "sdl" to "SDL only"), padBackend,
+        ) { padBackend = it; bc.padBackend = it }
+        DeckToggleRow(
+            "XInput",
+            "Off = Disable XInput (Winlator): the pad is a plain HID/DirectInput joystick and XInput reports no controller. For games that only look at DirectInput. " +
+                "Shortcut env TINY_BIONIC_XINPUT=on/off overrides.",
+            xinputOn,
+        ) { xinputOn = it; bc.xinputEnabled = it }
+        DeckToggleRow(
+            "Exclusive XInput",
+            "On = hide the pad from DirectInput so a game that supports both uses only XInput (Winlator Exclusive XInput). Turn off for games that need DInput " +
+                "(e.g. Rayman Origins). Ignored while XInput is off. Shortcut env TINY_BIONIC_XINPUT_EXCLUSIVE=0/1 overrides.",
+            xinputExcl,
+            enabled = xinputOn,
+        ) { xinputExcl = it; bc.exclusiveXInput = it }
         DeckChoiceRow(
             "Wine log level", "Less logging is lighter: Off = WINEDEBUG=-all. Crash map adds +seh +loaddll (heavy). Default: errors + waylanddrv warnings. Shortcut env WINEDEBUG=... overrides.",
             listOf("" to "Default", "off" to "Off (-all)", "errors" to "Errors only", "crash" to "Crash map (+seh,+loaddll)"), wineDebug,
