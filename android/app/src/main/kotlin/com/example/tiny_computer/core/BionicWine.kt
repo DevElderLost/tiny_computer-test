@@ -480,6 +480,8 @@ object BionicWine {
         // sysfs palsu untuk backend evdev winebus (tanpa proot tidak ada --mount), dilayani libtinydevdir
         com.example.tiny_computer.display.EvdevSysfs.prepareBionic(com.example.tiny_computer.display.PadSetup.sessionRoot(ctx))
             ?.let { env += "FAKE_EVDEV_SYSFS_DIR" to it }
+        File(ctx.applicationInfo.nativeLibraryDir, "libtinysysfs.so").takeIf { it.isFile }
+            ?.let { env += "TINY_BIONIC_SYSFS_LIB" to it.absolutePath }
         // lib kecil pengalihan opendir/inotify /dev/input + /dev seperti Winlator; skrip mem-preload-nya setelah libfakeinput paket core
         File(ctx.applicationInfo.nativeLibraryDir, "libtinydevdir.so").takeIf { it.isFile }
             ?.let { env += "TINY_BIONIC_DEVDIR_LIB" to it.absolutePath }

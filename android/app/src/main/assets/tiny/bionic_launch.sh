@@ -348,6 +348,12 @@ fi
 # Pad (logika Winlator): backend winebus, "Disable XInput" dan "Exclusive XInput". Nilai bawaan = perilaku lama (tidak mengubah apa pun).
 PADBACKEND=${TINY_BIONIC_PAD_BACKEND:-auto}
 case "$PADBACKEND" in evdev|hidraw|sdl) ;; *) PADBACKEND=auto ;; esac
+if [ "$PADBACKEND" = evdev ] && [ -f "${TINY_BIONIC_SYSFS_LIB:-/nonexistent}" ]; then
+  FAKEINPUT=$FAKEINPUT:$TINY_BIONIC_SYSFS_LIB
+  echo "pad: sysfs evdev palsu aktif ($TINY_BIONIC_SYSFS_LIB)"
+else
+  unset FAKE_EVDEV_SYSFS_DIR
+fi
 case "${TINY_BIONIC_XINPUT:-on}" in off|0|false|no) XIN=off ;; *) XIN=on ;; esac
 case "${TINY_BIONIC_XINPUT_EXCLUSIVE:-0}" in 1|on|true|yes) XEXCL=1 ;; *) XEXCL=0 ;; esac
 [ "$XIN" = off ] && XEXCL=0

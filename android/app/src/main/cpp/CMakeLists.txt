@@ -57,3 +57,8 @@ add_library(tinydevdir SHARED ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../extra/f
 target_compile_options(tinydevdir PRIVATE -O2 -fvisibility=hidden)
 target_link_options(tinydevdir PRIVATE -Wl,--exclude-libs,ALL)
 target_link_libraries(tinydevdir dl)
+
+# --- libtinysysfs: sysfs palsu evdev, hanya di-preload pada backend pad evdev ---
+add_library(tinysysfs SHARED ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../extra/fakeinput/sysfs_redirect.c)
+target_compile_options(tinysysfs PRIVATE -O2 -fvisibility=hidden)
+target_link_libraries(tinysysfs dl)
