@@ -90,6 +90,8 @@ import com.example.tiny_computer.core.Containers
 import com.example.tiny_computer.core.CustomScripts
 import com.example.tiny_computer.core.Launcher
 import com.example.tiny_computer.core.NavRequest
+import com.example.tiny_computer.core.TaskProgress
+import com.example.tiny_computer.core.BionicWine
 import com.example.tiny_computer.core.Startup
 import com.example.tiny_computer.core.SystemImport
 import com.example.tiny_computer.core.TermSessions
@@ -155,8 +157,18 @@ fun TinyApp() {
         }
     }
     // Shortcut: jalankan aplikasi langsung (tanpa Open desktop) di proot terpisah; kontainer/terminal tidak perlu hidup
+    // Wine bionic: prefix disiapkan DULU (popup progress), baru layar aplikasi dibuka; tanpa itu layar terbuka kosong
+    // selama prefix dibuat/ditautkan. Aplikasi lain langsung dibuka.
     val openApp = { id: String ->
-        ctx.startActivity(Intent(ctx, DisplayActivity::class.java).putExtra(DisplayActivity.EXTRA_APP, id))
+        if (!TaskProgress.active) {
+            Thread({
+                val bionic = runCatching { BionicWine.isBionicApp(ctx, id) }.getOrDefault(false)
+                if (bionic) runCatching { BionicWine.preparePrefix(ctx, id) }
+                android.os.Handler(android.os.Looper.getMainLooper()).post {
+                    ctx.startActivity(Intent(ctx, DisplayActivity::class.java).putExtra(DisplayActivity.EXTRA_APP, id))
+                }
+            }, "tiny-open-app").start()
+        }
     }
     val requestApp: (String) -> Unit = { id ->
         when {
@@ -265,6 +277,7 @@ fun TinyApp() {
             homeTab, { homeTab = it; showSettings = false },
         )
         if (phase == Startup.Phase.RUNNING || phase == Startup.Phase.FAILED) StartupOverlay(onClose = { Startup.dismiss() })
+        TaskProgressDialog()
     }
 }
 
@@ -449,7 +462,7 @@ private fun HomeScreen(
             if (tab == HomeTab.SHORTCUT) {
                 ShortcutScreen(onLaunchApp, onShowTerminal)
             } else if (tab == HomeTab.CONTAINERS) {
-                ContainersScreen()
+                ContainersScreen(onLaunchApp)
             } else if (tab == HomeTab.START) {
                 // panel kanan hanya selebar layar dikurangi dua rel: dua kolom baru dipakai bila benar-benar lebar
                 androidx.compose.foundation.layout.BoxWithConstraints(Modifier.fillMaxWidth()) {
@@ -479,7 +492,7 @@ private fun HomeScreen(
         HomeTabChips(chips, chipSelected, onHomeTab)
         when (chipSelected) {
             HomeTab.SHORTCUT -> ShortcutScreen(onLaunchApp, onShowTerminal)
-            HomeTab.CONTAINERS -> ContainersScreen()
+            HomeTab.CONTAINERS -> ContainersScreen(onLaunchApp)
             else -> Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
                 ScreenTitle(stringResource(R.string.tc_ui_app_title), subtitle)
                 StartupNotice(); mainCard(); CustomScriptsGroup(onShowTerminal); session(); note()

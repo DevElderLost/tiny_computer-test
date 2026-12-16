@@ -4,13 +4,9 @@ import android.content.Context
 import android.util.Log
 import com.example.tiny_computer.display.TurnipLoader
 import com.example.tiny_computer.vortek.VortekRenderer
-import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
-import java.net.HttpURLConnection
-import java.net.URL
-import java.security.MessageDigest
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -34,13 +30,11 @@ object BionicWine {
     const val GFX_VORTEK = "vortek"
     val GFX_ALL = listOf(GFX_WAYLAND, GFX_ZINK, GFX_VORTEK)
 
-    private const val RELEASES = "https://api.github.com/repos/Droid-Deck/DroidDeck-Proton/releases?per_page=30"
-    private val ASSET = Regex("^DroidDeck-Bionic-.*aarch64\\.tar\\.(gz|xz)$")
     private const val WINE_REL = "files/lib/wine/aarch64-unix/wine"
     private const val CORE_MARK = "bionic/desktop.reg"
 
     /**
-     * Bagian paket DroidDeck-Bionic yang TIDAK ikut dipasang (dipilih per container): Wine/Proton + DXVK/VKD3D/FEX bawaan
+     * Bagian paket DroidDeck-Bionic yang TIDAK ikut dibungkus ke APK/dipasang (dipilih per container): Wine/Proton + DXVK/VKD3D/FEX bawaan
      * (files/lib, files/bin), driver Vulkan (files/lib/libvulkan_freedreno*), prefix templat (files/default_pfx), dan data
      * Wine (files/share/wine). Pola dipakai `tar --exclude`; hasilnya diperiksa dan dibersihkan lagi setelah ekstrak.
      */
@@ -85,142 +79,80 @@ object BionicWine {
 
     // ------------------------------------------------------------------ pasang / hapus
 
-    class Asset(val tag: String, val name: String, val url: String, val size: Long, val sumUrl: String?)
+    /** Core sudah dibungkus di APK oleh CI (extra/bionic-core/build_core.py): hanya runtime/adapter/preload/skrip, tanpa Wine. */
+    private const val CORE_ASSET = "bionic/bionic-core.tzst"
 
-    private fun open(url: String): HttpURLConnection = (URL(url).openConnection() as HttpURLConnection).apply {
-        connectTimeout = 15_000
-        readTimeout = 30_000
-        instanceFollowRedirects = true
-        setRequestProperty("User-Agent", "tiny-computer")
-        setRequestProperty("Accept", "application/vnd.github+json")
-    }
-
-    private fun text(url: String): String {
-        val c = open(url)
-        try {
-            if (c.responseCode != 200) throw IOException("HTTP ${c.responseCode} dari $url")
-            return c.inputStream.bufferedReader().readText()
-        } finally { c.disconnect() }
-    }
-
-    /** Rilis DroidDeck-Bionic terbaru (prarilis ikut dihitung, seperti DroidDeck sendiri). */
-    fun latestAsset(): Asset {
-        val arr = JSONArray(text(RELEASES))
-        var best: Asset? = null
-        var bestAt = ""
-        for (i in 0 until arr.length()) {
-            val r = arr.getJSONObject(i)
-            if (r.optBoolean("draft")) continue
-            val at = r.optString("published_at")
-            if (at <= bestAt) continue
-            val assets = r.optJSONArray("assets") ?: continue
-            val list = (0 until assets.length()).map { assets.getJSONObject(it) }
-            val a = list.firstOrNull { ASSET.containsMatchIn(it.optString("name")) } ?: continue
-            val stem = a.getString("name").removeSuffix(".tar.xz").removeSuffix(".tar.gz")
-            val sum = list.firstOrNull { it.optString("name").startsWith(stem) && it.optString("name").contains("sha512") }
-            best = Asset(r.optString("tag_name"), a.getString("name"), a.getString("browser_download_url"), a.optLong("size"),
-                sum?.optString("browser_download_url"))
-            bestAt = at
-        }
-        return best ?: throw IOException("Tidak ada rilis DroidDeck-Bionic-*-aarch64 di Droid-Deck/DroidDeck-Proton")
-    }
-
-    private fun sha512(f: File): String {
-        val md = MessageDigest.getInstance("SHA-512")
-        f.inputStream().use { s ->
-            val buf = ByteArray(1 shl 16)
-            while (true) { val n = s.read(buf); if (n < 0) break; md.update(buf, 0, n) }
-        }
-        return md.digest().joinToString("") { "%02x".format(it) }
-    }
-
-    private fun download(url: String, dest: File, total: Long, progress: (Int) -> Unit) {
-        val c = open(url)
-        try {
-            if (c.responseCode != 200) throw IOException("HTTP ${c.responseCode} saat mengunduh")
-            val size = if (c.contentLengthLong > 0) c.contentLengthLong else total
-            var done = 0L
-            var last = -1
-            c.inputStream.use { i ->
-                dest.outputStream().use { o ->
-                    val buf = ByteArray(1 shl 16)
-                    while (true) {
-                        val n = i.read(buf)
-                        if (n < 0) break
-                        o.write(buf, 0, n)
-                        done += n
-                        val pct = if (size > 0) (done * 100 / size).toInt().coerceIn(0, 100) else 0
-                        if (pct != last) { last = pct; progress(pct) }
-                    }
-                }
-            }
-        } finally { c.disconnect() }
-    }
+    /** true bila APK ini membawa core (build CI tanpa langkah core = false). */
+    fun bundledCoreAvailable(ctx: Context): Boolean =
+        runCatching { ctx.assets.open(CORE_ASSET).use { true } }.getOrDefault(false)
 
     /**
-     * tar milik Android ($DATA/bin/tar, bukan tar di kontainer). Percobaan 1: tar langsung (cepat). Percobaan 2: lewat
-     * proot --link2symlink bila hardlink ditolak Android. Lingkungan proot sama dengan [Rootfs.runTar]. Galat kedua
-     * percobaan digabung supaya penyebab sebenarnya terlihat.
+     * Memasang core dari asset APK (tar + zstd), tanpa unduhan dan tanpa proot/tar eksternal. Menggantikan core terpasang
+     * (prefix dan impor tetap). Blokir: panggil dari thread latar. Mengembalikan nama folder core.
      */
-    private fun extract(archive: File, dest: File, xz: Boolean, coreOnly: Boolean) {
-        val data = TinyEnv.dataPath
-        if (!Rootfs.bootstrapReady()) throw IOException("proot/tar/busybox belum ada di $data/bin; jalankan kontainer sekali dulu")
-        val excl = if (coreOnly) CORE_EXCLUDE.joinToString("") { " --exclude='*/$it'" } else ""
-        val tar = "$data/bin/tar x${if (xz) "J" else "z"} --delay-directory-restore --preserve-permissions$excl -C ${dest.absolutePath}"
-        val attempts = listOf(
-            "langsung" to "$tar -f ${archive.absolutePath}",
-            "proot" to "$data/bin/proot --link2symlink sh -c \"$tar\" < ${archive.absolutePath}",
-        )
-        val errors = ArrayList<String>()
-        for ((name, cmd) in attempts) {
-            dest.deleteTreeSafe(); dest.mkdirs()
-            val pb = ProcessBuilder("/system/bin/sh", "-c", cmd).directory(File(data)).redirectErrorStream(true)
-            pb.environment().apply {
-                put("PATH", "$data/bin:" + (get("PATH") ?: "/system/bin"))
-                put("LD_LIBRARY_PATH", "$data/lib")
-                put("PROOT_TMP_DIR", "$data/proot_tmp")
-                put("PROOT_LOADER", "$data/applib/libproot-loader.so")
-                put("PROOT_LOADER_32", "$data/applib/libproot-loader32.so")
-            }
-            val p = pb.start()
-            val out = p.inputStream.bufferedReader().readText()
-            val code = p.waitFor()
-            if (code == 0) return
-            errors += "$name (exit $code): ${out.trim().lines().takeLast(3).joinToString(" | ").take(240)}"
-        }
-        throw IOException("tar gagal. " + errors.joinToString(" ;; "))
-    }
-
-    /** Mengunduh, memverifikasi sha512, dan memasang paket terbaru. Blokir: panggil dari thread latar. Mengembalikan nama paket. */
-    fun install(ctx: Context, progress: (String) -> Unit, coreOnly: Boolean = true): String {
-        val asset = latestAsset()
-        val sumUrl = asset.sumUrl ?: throw IOException("Rilis ${asset.tag} tanpa berkas checksum sha512; dibatalkan")
+    fun install(ctx: Context, progress: (String) -> Unit): String {
         val root = root(ctx).apply { mkdirs() }
-        val archive = File(root, "download.tmp")
         val staging = File(root, ".staging")
         try {
-            progress("Mengunduh ${asset.name}")
-            download(asset.url, archive, asset.size) { progress("Mengunduh ${asset.name}: $it%") }
-            progress("Memeriksa checksum")
-            val expected = Regex("(?i)\\b[0-9a-f]{128}\\b").find(text(sumUrl))?.value
-                ?: throw IOException("Berkas checksum tidak berisi sha512")
-            if (!sha512(archive).equals(expected, ignoreCase = true)) throw IOException("Checksum tidak cocok; unduhan dibuang")
-            progress(if (coreOnly) "Mengekstrak core (beberapa menit)" else "Mengekstrak (beberapa menit)")
             staging.deleteTreeSafe(); staging.mkdirs()
-            extract(archive, staging, asset.name.endsWith(".xz"), coreOnly)
+            progress("Mengekstrak core dari APK")
+            val n = try {
+                ctx.assets.open(CORE_ASSET).use { extractCore(it, staging, progress) }
+            } catch (e: java.io.FileNotFoundException) {
+                throw IOException("APK ini tidak membawa core bionic ($CORE_ASSET). Bangun ulang lewat CI dengan langkah core.")
+            }
             val top = staging.listFiles()?.singleOrNull { it.isDirectory && File(it, CORE_MARK).isFile }
-                ?: throw IOException("Isi paket tidak dikenali (tidak ada $CORE_MARK)")
-            // jaring pengaman bila tar tidak menghormati --exclude: buang sisanya
-            if (coreOnly) CORE_EXCLUDE.forEach { File(top, it).deleteTreeSafe() }
+                ?: throw IOException("Isi core tidak dikenali (tidak ada $CORE_MARK; $n berkas)")
+            // jaring pengaman: bagian yang dipilih per container tidak boleh ikut
+            CORE_EXCLUDE.forEach { File(top, it).deleteTreeSafe() }
             root.listFiles()?.filter { it.isDirectory && it.name.startsWith("DroidDeck-Bionic") }?.forEach { it.deleteTreeSafe() }
-            if (!top.renameTo(File(root, top.name))) throw IOException("Gagal memindahkan paket ke ${root.path}")
+            if (!top.renameTo(File(root, top.name))) throw IOException("Gagal memindahkan core ke ${root.path}")
             File(root, top.name).setLastModified(System.currentTimeMillis())
-            Log.i(TAG, "terpasang ${top.name}")
+            Log.i(TAG, "core terpasang ${top.name} ($n berkas)")
             return top.name
         } finally {
-            archive.delete()
             staging.deleteTreeSafe()
         }
+    }
+
+    /** Ekstrak tar+zstd ke [dest]: folder, berkas (bit eksekusi dipertahankan), symlink, dan hardlink (disalin). Mengembalikan jumlah berkas. */
+    private fun extractCore(input: java.io.InputStream, dest: File, progress: (String) -> Unit): Int {
+        val base = dest.canonicalPath + File.separator
+        var count = 0
+        org.apache.commons.compress.archivers.tar.TarArchiveInputStream(
+            org.apache.commons.compress.compressors.zstandard.ZstdCompressorInputStream(java.io.BufferedInputStream(input, 1 shl 16)),
+        ).use { tar ->
+            var e = tar.nextTarEntry
+            while (e != null) {
+                val out = File(dest, e.name).let { File(it.parentFile?.canonicalFile ?: dest, it.name) }
+                if (!(out.path + File.separator).startsWith(base) && out.path != base.trimEnd(File.separatorChar))
+                    throw IOException("Entri tar di luar folder tujuan: ${e.name}")
+                when {
+                    e.isDirectory -> out.mkdirs()
+                    e.isSymbolicLink -> {
+                        out.parentFile?.mkdirs()
+                        out.delete()
+                        android.system.Os.symlink(e.linkName, out.path)
+                    }
+                    e.isLink -> {
+                        out.parentFile?.mkdirs()
+                        File(dest, e.linkName).copyTo(out, overwrite = true)
+                        if (e.mode and 0x49 != 0) out.setExecutable(true, false)
+                    }
+                    e.isFile -> {
+                        out.parentFile?.mkdirs()
+                        out.delete()
+                        out.outputStream().use { tar.copyTo(it) }
+                        out.setReadable(true, false)
+                        if (e.mode and 0x49 != 0) out.setExecutable(true, false)
+                    }
+                }
+                count++
+                if (count % 500 == 0) progress("Mengekstrak core dari APK: $count berkas")
+                e = tar.nextTarEntry
+            }
+        }
+        return count
     }
 
     /** Menghapus core dan semua prefix container (data game di prefix ikut hilang); Proton/DXVK impor dan daftar container tetap. */
@@ -407,7 +339,7 @@ object BionicWine {
      * Skrip sh host untuk [appId], atau null bila shortcut ini tidak lewat jalur bionic (saklar mati, paket belum
      * terpasang, atau perintahnya bukan `wine ...`). Dipakai Launcher sebagai pengganti proot aplikasi.
      */
-    fun hostScript(ctx: Context, appId: String, xpp: Boolean): String? {
+    fun hostScript(ctx: Context, appId: String, xpp: Boolean, prepareStatus: File? = null): String? {
         val tool = toolDir(ctx)?.takeIf { Cfg.bionicWine } ?: return null
         val bc = BionicContainers.forApp(ctx, appId)
         // container tanpa Proton (dan tanpa paket lengkap lama): bukan jalur bionic, shortcut memakai Wine di kontainer
@@ -479,7 +411,12 @@ object BionicWine {
         env += "TINY_BIONIC_RUNTIME" to TinyEnv.runtimeDir().absolutePath
         env += "TINY_BIONIC_EXE" to exe
         if (desktop.isNotEmpty()) env += "TINY_BIONIC_DESKTOP" to desktop
-        logPath()?.let { env += "TINY_BIONIC_LOG" to it }
+        if (prepareStatus == null) logPath()?.let { env += "TINY_BIONIC_LOG" to it }
+        else {
+            // hanya menyiapkan prefix (tanpa menjalankan program): skrip berhenti setelah "prefix siap dipakai"
+            env += "TINY_BIONIC_PREPARE_ONLY" to "1"
+            env += "TINY_BIONIC_PREPARE_STATUS" to prepareStatus.absolutePath
+        }
         env += "TINY_BIONIC_GFX" to gfx
         // env shortcut ditambahkan sesudah ini, jadi TINY_BIONIC_FORCESYNC=0/1 di shortcut menimpa pengaturan global
         if (gfx == GFX_WAYLAND) env += "TINY_BIONIC_FORCESYNC" to if (bc.waylandForceSync) "1" else "0"
@@ -522,6 +459,47 @@ object BionicWine {
         sb.append("exec /system/bin/sh ").append(q(script.absolutePath))
         for (a in prog.drop(1)) sb.append(' ').append(q(a))
         return sb.toString()
+    }
+
+    /** true bila [appId] akan dijalankan lewat Wine bionic (core terpasang, container punya Proton, perintahnya `wine ...`). */
+    fun isBionicApp(ctx: Context, appId: String): Boolean {
+        val bc = BionicContainers.forApp(ctx, appId)
+        if (!usable(ctx, bc)) return false
+        val app = DesktopApps.find(appId) ?: return false
+        val w = words(ShortcutRunner.effectiveCommand(app, ShortcutPrefs.get(appId)))
+        return w.size >= 2 && w[0].substringAfterLast('/') in WINE_BINS
+    }
+
+    /**
+     * Menyiapkan prefix (salin templat, tautkan DLL, registry, emulator x86) SEBELUM layar aplikasi dibuka, dengan popup progress.
+     * Bila prefix sudah siap, skrip selesai dalam sekejap dan popup tidak sempat tampil. Blokir: panggil dari thread latar.
+     * Mengembalikan false bila persiapan gagal (layar tetap dibuka; galatnya terbaca di log peluncuran).
+     */
+    fun preparePrefix(ctx: Context, appId: String): Boolean {
+        val status = File(ctx.cacheDir, "bionic-prepare.status").apply { delete() }
+        val script = hostScript(ctx, appId, false, status) ?: return true
+        TaskProgress.begin("Menyiapkan prefix Wine", delayMs = 400)
+        try {
+            val p = ProcessBuilder("/system/bin/sh", "-c", script).redirectErrorStream(true).start()
+            // keluaran skrip dibuang (log ada di berkas log skrip); dibaca terus supaya pipa tidak penuh
+            Thread { runCatching { p.inputStream.copyTo(java.io.OutputStream.nullOutputStream()) } }.apply { isDaemon = true }.start()
+            var last = ""
+            while (true) {
+                runCatching { status.readText().trim() }.getOrNull()?.takeIf { it != last }?.let { line ->
+                    last = line
+                    val pct = line.substringBefore('|').toIntOrNull()
+                    TaskProgress.update(line.substringAfter('|'), pct ?: -1)
+                }
+                if (runCatching { p.exitValue() }.isSuccess) break
+                Thread.sleep(150)
+            }
+            val code = p.exitValue()
+            if (code != 0) Log.w(TAG, "persiapan prefix keluar dengan kode $code")
+            return code == 0
+        } finally {
+            TaskProgress.end()
+            status.delete()
+        }
     }
 
     /** Mematikan semua proses Wine bionic prefix kita (wineserver melepas diri dari pohon proses peluncur). */

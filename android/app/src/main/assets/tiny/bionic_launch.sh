@@ -365,6 +365,9 @@ drive_z() {
   rm -f "$z" && ln -s / "$z" && echo "drive z: -> /"
 }
 
+# Status untuk popup progress aplikasi ("persen|teks"); hanya bila TINY_BIONIC_PREPARE_STATUS diberikan.
+step() { [ -z "${TINY_BIONIC_PREPARE_STATUS:-}" ] || printf '%s|%s\n' "$1" "$2" > "$TINY_BIONIC_PREPARE_STATUS" 2>/dev/null; return 0; }
+
 prepare_prefix() {
   P=$COMPAT/pfx
   drive_z "$P"
@@ -372,6 +375,7 @@ prepare_prefix() {
   rm -f "$COMPAT/.tiny-emu" # prefix disiapkan ulang: pilihan emulator harus ditulis lagi oleh apply_emulator
   if [ ! -f "$P/system.reg" ]; then
     echo "prefix baru dari template layer"
+    step 10 "Menyalin templat prefix"
     mkdir -p "$P" && T=$WD/default_pfx
     [ -f "$T/system.reg" ] || T=$F/default_pfx
     if [ -f "$T/system.reg" ]; then
@@ -379,6 +383,7 @@ prepare_prefix() {
     else
       # core tanpa templat prefix dan Proton tanpa prefixPack: biarkan Wine membuat prefix sendiri (lebih lama)
       echo "prefix baru: tanpa templat, dibuat oleh wineboot"
+      step 15 "Membuat prefix (wineboot, bisa beberapa menit)"
       wine_ wineboot -u
       n=0
       while [ $n -lt 180 ] && programs_left; do sleep 1; n=$((n + 1)); done
@@ -388,10 +393,13 @@ prepare_prefix() {
   W=$P/drive_c/windows
   mkdir -p "$W/system32" "$W/syswow64" "$P/dosdevices"
   echo "menautkan builtin"
+  step 35 "Menautkan DLL Wine (system32)"
   link_dir "$WLIB/wine/aarch64-windows" "$W/system32" "$(inf_drops FakeDlls)"
   echo "$(date +%H:%M:%S) system32 ditautkan"
+  step 55 "Menautkan DLL Wine (syswow64)"
   link_dir "$WLIB/wine/i386-windows" "$W/syswow64" "$(inf_drops FakeDllsWow64)"
   echo "$(date +%H:%M:%S) syswow64 ditautkan"
+  step 65 "Menautkan DXVK dan VKD3D"
   for c in dxvk vkd3d-proton; do
     C=$WLIB/wine/$c
     [ -d "$C" ] || C=$F/lib/wine/$c
@@ -410,6 +418,7 @@ prepare_prefix() {
   [ -e "$P/dosdevices/c:" ] || ln -s ../drive_c "$P/dosdevices/c:"
   [ -e "$P/dosdevices/z:" ] || ln -s / "$P/dosdevices/z:"
   echo "$(date +%H:%M:%S) builtin ditautkan; mengimpor desktop.reg"
+  step 75 "Mengimpor registry"
   wine_ regedit /S "$(winpath "$TOOL/bionic/desktop.reg")"
   echo "$(date +%H:%M:%S) regedit selesai; menutup wineserver prefix"
   n=0
@@ -518,9 +527,13 @@ apply_emulator() {
   echo "$want" > "$COMPAT/.tiny-emu"
 }
 echo "$(date +%H:%M:%S) menyiapkan prefix"
+step 5 "Memeriksa prefix"
 prepare_prefix
+step 90 "Memasang emulator x86"
 apply_emulator
 echo "$(date +%H:%M:%S) prefix siap dipakai"
+# Hanya persiapan (dipanggil aplikasi sebelum layar dibuka): berhenti di sini, program tidak dijalankan
+if [ -n "${TINY_BIONIC_PREPARE_ONLY:-}" ]; then step 100 "Selesai"; exit 0; fi
 
 # ---------------------------------------------------------------- jalankan
 case "$EXE" in [A-Za-z]:[\\/]*) ;; *) cd "${TINY_BIONIC_WORKDIR:-$(dirname "$EXE")}" 2>/dev/null || cd "$(dirname "$EXE")" || exit 1 ;; esac

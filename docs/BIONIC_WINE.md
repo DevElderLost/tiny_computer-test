@@ -4,7 +4,9 @@ Shortcut `.exe` bisa dijalankan dengan Wine/Proton **bionic** dari paket `DroidD
 tanpa proot. Xwayland dan compositor tetap berjalan dari kontainer; Wine bionic memakai soketnya di `containers/N/tmp`.
 
 ## Pemakaian
-1. Pengaturan > Grafis > **Wine bionic** > Pasang paket (unduh dari rilis `Droid-Deck/DroidDeck-Proton`, sha512 diperiksa).
+1. Pengaturan > Grafis > **Wine bionic** > **Install bionic core**. Core (runtime, adapter Vulkan, preload, skrip; tanpa Wine/Proton) sudah
+   ada di APK (`assets/bionic/bionic-core.tzst`, dibuat CI oleh `extra/bionic-core/build_core.py` dari rilis `Droid-Deck/DroidDeck-Proton`,
+   sha512 diperiksa di CI), jadi tidak perlu internet. Proton/DXVK/FEX dipilih atau diimpor per container.
 2. Pilih jalur grafis. Berlaku pada peluncuran berikutnya.
 3. Tambahkan/jalankan shortcut `.exe` seperti biasa. Log: `files/bionic/compat/default/tiny-bionic.log`.
 

@@ -106,6 +106,7 @@ object BionicContainers {
     fun delete(ctx: Context, id: String) {
         if (id == DEFAULT || !exists(ctx, id)) return
         BionicWine.killAll(ctx)
+        runCatching { ExeShortcuts.remove(ExeShortcuts.wfmId(id)) }
         compatDir(ctx, BionicSettings(id)).deleteTreeSafe()
         TinyPrefs.removeKeys("bc.$id.")
         save(ctx, stored(ctx).filter { it.id != id })

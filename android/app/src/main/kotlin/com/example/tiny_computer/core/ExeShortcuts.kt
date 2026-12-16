@@ -187,6 +187,33 @@ object ExeShortcuts {
         return name
     }
 
+    /** Id shortcut "Run explorer" (wfm.exe) milik sebuah container bionic. */
+    fun wfmId(containerId: String) = ID_PREFIX + "wfm-" + safe(containerId)
+
+    /**
+     * Menyalin wfm.exe (file manager Windows, dibundel di APK) ke `files/bionic/tools` dan menulis shortcut `.desktop`
+     * yang menjalankannya di container [containerId] (explorer /desktop=shell ditambahkan oleh skrip bionic). Mengembalikan id.
+     */
+    fun prepareWfm(ctx: Context, containerId: String): String? = runCatching {
+        val dir = File(BionicWine.root(ctx), "tools").apply { mkdirs() }
+        val exe = File(dir, "wfm.exe")
+        ctx.assets.open("bionic/wfm.exe").use { i ->
+            val size = i.available().toLong()
+            if (!exe.isFile || exe.length() != size) exe.outputStream().use { o -> i.copyTo(o) }
+        }
+        exe.setReadable(true, false)
+        val id = wfmId(containerId)
+        val guest = exe.absolutePath
+        val f = File(appsDir().apply { mkdirs() }, "$id.desktop")
+        f.writeText(
+            "[Desktop Entry]\nType=Application\nName=Explorer (wfm)\nComment=wfm.exe\n" +
+                "Exec=wine ${execQuote(guest)}\nPath=${oneLine(dir.absolutePath)}\nTerminal=false\nCategories=Wine;\n",
+        )
+        f.setReadable(true, false)
+        ShortcutPrefs.save(id, ShortcutPrefs.get(id).copy(bionicContainer = containerId, hidden = true))
+        id
+    }.getOrNull()
+
     /** Menghapus shortcut buatan pengguna beserta pengaturan dan sisa skrip/lognya. Entri lain tidak disentuh. */
     fun remove(id: String): Boolean {
         if (!isExeShortcut(id)) return false

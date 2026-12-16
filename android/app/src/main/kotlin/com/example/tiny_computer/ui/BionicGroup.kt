@@ -15,13 +15,14 @@ import com.example.tiny_computer.core.BionicImport
 import com.example.tiny_computer.core.BionicSettings
 import com.example.tiny_computer.core.BionicWine
 import com.example.tiny_computer.core.Cfg
+import com.example.tiny_computer.core.TaskProgress
 import com.example.tiny_computer.core.VulkanDrivers
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 
 /**
- * Core Wine bionic: unduh/perbarui/hapus core DroidDeck-Bionic (runtime, adapter Vulkan, preload, skrip) dan saklar global.
+ * Core Wine bionic: pasang (dari APK)/hapus core DroidDeck-Bionic (runtime, adapter Vulkan, preload, skrip) dan saklar global.
  * Core TIDAK membawa Proton, driver, prefix, DXVK/VKD3D: semuanya dipilih per container di [BionicContainerSettings].
  */
 @Composable
@@ -34,22 +35,24 @@ fun BionicCoreGroup() {
     var enabled by remember { mutableStateOf(Cfg.bionicWine) }
     DeckGroup(
         "Core Wine bionic",
-        help = "Menjalankan program Windows (.exe) dengan Wine/Proton bionic langsung di Android, tanpa proot. Core diunduh dari rilis " +
-            "Droid-Deck/DroidDeck-Proton (dicek sha512) dan hanya memasang runtime, adapter Vulkan, preload dan skrip peluncur. " +
+        help = "Menjalankan program Windows (.exe) dengan Wine/Proton bionic langsung di Android, tanpa proot. Core sudah ada di dalam " +
+            "APK (runtime, adapter Vulkan, preload dan skrip peluncur dari DroidDeck-Bionic), jadi dipasang tanpa internet. " +
             "Proton, DXVK/VKD3D, FEX/Cross86, Turnip dan prefix dipilih atau diimpor per container.",
     ) {
+        val bundled = remember { BionicWine.bundledCoreAvailable(ctx) }
         DeckInfoRow("Core", busy ?: tool ?: "belum terpasang")
         DeckActionRow(
-            if (tool == null) "Pasang core" else "Perbarui core",
-            "Unduhan besar (paket penuh DroidDeck dikecilkan saat diekstrak); butuh internet dan ruang kosong.",
-            if (busy != null) "…" else if (tool == null) "Pasang" else "Perbarui",
+            "Install bionic core",
+            if (bundled) "Memasang core dari APK (tanpa unduhan); memasang ulang menggantikan core lama, prefix dan impor tetap."
+            else "APK ini dibangun tanpa core bionic; bangun ulang lewat CI.",
+            if (busy != null) "…" else if (tool == null) "Install" else "Install ulang",
         ) {
             if (busy != null) return@DeckActionRow
             error = null
             busy = "mulai…"
             scope.launch {
                 val r = withContext(Dispatchers.IO) {
-                    runCatching { BionicWine.install(ctx, { s -> busy = s }, true) }
+                    runCatching { BionicWine.install(ctx, { s -> busy = s }) }
                 }
                 r.onSuccess { tool = it }.onFailure { error = it.message ?: it.javaClass.simpleName }
                 busy = null
@@ -111,7 +114,7 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit) {
         busy = "mengimpor .wcp…"
         scope.launch {
             val r = withContext(Dispatchers.IO) {
-                runCatching { BionicWine.killAll(ctx); BionicImport.importLayer(ctx, uri, kind) }
+                runCatching { TaskProgress.run("Mengimpor ${kind.uppercase()}") { BionicWine.killAll(ctx); BionicImport.importLayer(ctx, uri, kind) } }
             }
             r.onSuccess { selectLayer(kind, it); rev++ }.onFailure { error = it.message ?: it.javaClass.simpleName }
             busy = null
@@ -128,8 +131,10 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit) {
         scope.launch {
             val r = withContext(Dispatchers.IO) {
                 runCatching {
-                    BionicWine.killAll(ctx)
-                    if (fex) BionicImport.importFex(ctx, uri) else BionicImport.importWine(ctx, uri) to 0
+                    TaskProgress.run(if (fex) "Mengimpor FEXCore" else "Memasang Proton") {
+                        BionicWine.killAll(ctx)
+                        if (fex) BionicImport.importFex(ctx, uri) else BionicImport.importWine(ctx, uri) to 0
+                    }
                 }
             }
             r.onSuccess { (name, lse) ->
@@ -161,7 +166,7 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit) {
                 busy = "mengimpor .wcp…"
                 scope.launch {
                     val r = withContext(Dispatchers.IO) {
-                        runCatching { BionicWine.killAll(ctx); BionicImport.importLayer(ctx, u, BionicImport.CROSS86) }
+                        runCatching { TaskProgress.run("Mengimpor Cross86") { BionicWine.killAll(ctx); BionicImport.importLayer(ctx, u, BionicImport.CROSS86) } }
                     }
                     r.onSuccess {
                         emuSel = it; bc.cross86Import = it; rev++
@@ -179,7 +184,7 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit) {
                 error = null
                 busy = "mengimpor Turnip…"
                 scope.launch {
-                    val r = withContext(Dispatchers.IO) { runCatching { VulkanDrivers.importDriver(ctx, u) } }
+                    val r = withContext(Dispatchers.IO) { runCatching { TaskProgress.run("Mengimpor driver Turnip") { VulkanDrivers.importDriver(ctx, u) } } }
                     r.onSuccess { res ->
                         val id = res.androidId
                         if (id == null) error = "Bukan Turnip Android (adrenotools: meta.json + libraryName bionic aarch64)."

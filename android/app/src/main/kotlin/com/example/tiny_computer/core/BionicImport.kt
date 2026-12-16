@@ -146,11 +146,32 @@ object BionicImport {
         }
     }
 
+    /** Ukuran berkas [uri] dalam byte, atau -1. */
+    private fun sizeOf(ctx: Context, uri: Uri): Long = runCatching {
+        ctx.contentResolver.openFileDescriptor(uri, "r")?.use { it.statSize } ?: -1L
+    }.getOrDefault(-1L)
+
+    /** Menghitung byte terbaca dari berkas sumber untuk persentase popup progress (0..[span] dari [from]). */
+    private class CountingInput(input: InputStream, val total: Long, val label: String, val from: Int, val span: Int) : java.io.FilterInputStream(input) {
+        private var done = 0L
+        private var last = -1
+        private fun add(n: Int) {
+            if (n <= 0 || total <= 0) return
+            done += n
+            val pct = from + (done * span / total).toInt().coerceIn(0, span)
+            if (pct != last) { last = pct; TaskProgress.update(label, pct) }
+        }
+        override fun read(): Int = super.read().also { if (it >= 0) add(1) }
+        override fun read(b: ByteArray, off: Int, len: Int): Int = super.read(b, off, len).also { add(it) }
+    }
+
     private fun extract(ctx: Context, uri: Uri, dest: File) {
         val base = dest.canonicalPath + "/"
         val raw = ctx.contentResolver.openInputStream(uri) ?: throw IOException("Berkas tidak bisa dibuka")
+        val total = sizeOf(ctx, uri)
+        TaskProgress.update("Mengekstrak paket .wcp", 0)
         raw.use { input ->
-            TarArchiveInputStream(decompress(input)).use { tar -> untar(tar, dest, base, "") }
+            TarArchiveInputStream(decompress(CountingInput(input, total, "Mengekstrak paket .wcp", 0, 80))).use { tar -> untar(tar, dest, base, "") }
         }
     }
 
@@ -208,6 +229,7 @@ object BionicImport {
         val binPath = wine.optString("binPath", "bin")
         val libPath = wine.optString("libPath", "lib")
         val packName = wine.optString("prefixPack", "prefixPack.txz")
+        TaskProgress.update("Menyusun paket Proton", 82)
         // Pohon paket dipindahkan UTUH. Build proton-wayland-test menyimpan berkas aslinya di arm64-v8a/{bin,lib} dan
         // hanya menaruh symlink relatif bin -> arm64-v8a/bin, lib -> arm64-v8a/lib di akar; Wine menghitung jalur
         // data/nls dari tata letak asli itu. Memindahkan symlink bin/lib saja (cara lama) memutus tautannya, dan
@@ -233,12 +255,14 @@ object BionicImport {
         loader.setExecutable(true, false)
         val pack = File(src, packName)
         if (pack.isFile) {
+            TaskProgress.update("Mengekstrak prefix bawaan Proton", 85)
             val pfx = File(files, "default_pfx").apply { mkdirs() }
             pack.inputStream().use { i ->
                 TarArchiveInputStream(decompress(i)).use { untar(it, pfx, pfx.canonicalPath + "/", ".wine/") }
             }
         }
         val name = label(p)
+        TaskProgress.update("Memasang $name", 97)
         val dst = File(wineRoot(ctx), name)
         dst.deleteTreeSafe()
         File(BionicWine.root(ctx), "compat/$name").deleteTreeSafe()
