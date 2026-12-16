@@ -337,14 +337,22 @@ esac
 case "$AUDIODRV" in direct|oboe) ;; *) unset ALSA_CONFIG_PATH TINYAUDIO_SOCKET TINYAUDIO_MIC_SOCKET ALSA_USE_SLES ALSA_BUFFER_SIZE ;; esac
 case "$AUDIODRV" in pulsegn) ;; *) unset PULSEAUDIO_API PULSE_LATENCY_MSEC ;; esac
 [ "$AUDIODRV" = pulse ] && echo "audio: PulseAudio tiny ${PULSE_SERVER:-tidak ada PULSE_SERVER}"
-PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$PACK/preload/libfakeinput.so
+# libfakeinput: bawaan paket core, atau build APK (extra/fakeinput + pengalihan /dev/input ala Winlator) bila ada.
+# TINY_BIONIC_FAKEINPUT=off di env shortcut memaksa kembali ke salinan paket core.
+FAKEINPUT=$PACK/preload/libfakeinput.so
+if [ "${TINY_BIONIC_FAKEINPUT:-}" != off ] && [ -f "${TINY_BIONIC_FAKEINPUT_LIB:-/nonexistent}" ]; then
+  FAKEINPUT=$TINY_BIONIC_FAKEINPUT_LIB
+  export FAKE_BIONIC_DEVDIR=1
+  echo "pad: libfakeinput APK ($FAKEINPUT)"
+fi
+PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$FAKEINPUT
 if [ "$WD" = "$F" ]; then
   wine_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$LINKER" "$WLIB/wine/aarch64-unix/wine" "$@"; }
   wineserver_() { LD_LIBRARY_PATH=$LIBS LD_PRELOAD=$PRELOAD "$LINKER" "$WBIN/wineserver" "$@"; }
 else
   # Proton impor dijalankan langsung (targetSdk 28): lewat linker64, /proc/self/exe jadi linker sehingga loader Wine
   # tidak menemukan folder instalasinya. libexecshim (khusus layer DroidDeck) tidak dipakai.
-  PRELOAD=$PACK/preload/libnotag.so:$PACK/preload/libfakeinput.so
+  PRELOAD=$PACK/preload/libnotag.so:$FAKEINPUT
   WINE_BIN=$WLIB/wine/aarch64-unix/wine
   [ -f "$WINE_BIN" ] || WINE_BIN=$WBIN/wine
   if [ ! -e "$WINE_BIN" ]; then

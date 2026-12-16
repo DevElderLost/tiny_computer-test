@@ -50,3 +50,14 @@ target_include_directories(VkLayer_tiny_features PRIVATE
     ${CMAKE_CURRENT_SOURCE_DIR}/vortek/include/vulkan
     ${TINY_VKF_DIR}/android-include)
 target_compile_options(VkLayer_tiny_features PRIVATE -fvisibility=hidden)
+
+# --- libfakeinput bionic (extra/fakeinput) untuk Wine bionic/Proton, LD_PRELOAD oleh bionic_launch.sh ---
+# Sumber yang sama dengan build glibc di kontainer (CI), tetapi dibangun NDK dan memuat pengalihan opendir/inotify
+# /dev/input + /dev (FAKE_BIONIC_DEVDIR=1) seperti Winlator. Dipreload ke proses Wine, jadi runtime C++ harus statis
+# (ANDROID_STL=c++_shared berlaku global; libc++_shared.so tidak ada di LD_LIBRARY_PATH Wine).
+set(TINY_FAKEINPUT_SRC ${CMAKE_CURRENT_SOURCE_DIR}/../../../../../extra/fakeinput/fakeinput_steam.cpp)
+add_library(fakeinput_bionic SHARED ${TINY_FAKEINPUT_SRC})
+set_target_properties(fakeinput_bionic PROPERTIES CXX_STANDARD 17 CXX_STANDARD_REQUIRED ON)
+target_compile_options(fakeinput_bionic PRIVATE -O2 -fvisibility=hidden -Wno-attributes -Wno-nonnull-compare)
+target_link_options(fakeinput_bionic PRIVATE -static-libstdc++ -Wl,--exclude-libs,ALL)
+target_link_libraries(fakeinput_bionic dl log)
