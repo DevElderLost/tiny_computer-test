@@ -56,6 +56,36 @@ class BionicSettings(val id: String) {
         set(v) = TinyPrefs.setInt(k("bionicDxvkFps", "dxvkFps"), v)
     var dxvkLatency1 by bool("bionicDxvkLatency1", "dxvkLat1", false)
     var dxvkAsync by bool("bionicDxvkAsync", "dxvkAsync", false)
+    /** Driver OpenGL: auto (bawaan paket/core: Zink) | zink (Mesa Zink Winlator-Ludashi) | freedreno (Mesa Freedreno/kgsl Winlator-Ludashi). */
+    var glDriver by str("bionicGlDriver", "glDrv", "auto")
+    /** Sinkronisasi/performa Wine (seperti Winlator): esync, ntsync, fast yield, cek offscreen, GL thread. */
+    var esync by bool("bionicEsync", "esync", true)
+    var ntsync by bool("bionicNtsync", "ntsync", true)
+    var fastYield by bool("bionicFastYield", "fastYield", true)
+    var offscreenCheck by bool("bionicOffscreen", "offscreen", true)
+    var glThread by bool("bionicGlThread", "glThread", false)
+    /** Level log Wine: "" (bawaan) | off | errors | crash. */
+    var wineDebug by str("bionicWineDebug", "wineDebug", "")
+    /** Driver audio Wine: auto (Direct Sound bila tersedia) | direct (winealsa -> plugin tinyaudio -> AAudio) | pulse (winepulse -> PulseAudio tiny). */
+    var audioDriver by str("bionicAudioDriver", "audioDrv", "auto")
+    /** API suara untuk Oboe/PulseAudio GN: auto | aaudio | opensles. */
+    var audioApi by str("bionicAudioApi", "audioApi", "auto")
+    /** Buffer ALSA-Oboe (byte, kelipatan 512); 0 = bawaan. */
+    var oboeBuffer: Int
+        get() = TinyPrefs.getInt(k("bionicOboeBuf", "oboeBuf"), 0)
+        set(v) = TinyPrefs.setInt(k("bionicOboeBuf", "oboeBuf"), v)
+    /** Latensi PulseAudio GN (ms); 0 = bawaan. */
+    var pulseLatency: Int
+        get() = TinyPrefs.getInt(k("bionicPulseLat", "pulseLat"), 0)
+        set(v) = TinyPrefs.setInt(k("bionicPulseLat", "pulseLat"), v)
+    /** Buffer Direct Sound (ms); 0 = ikut Pengaturan > Audio. */
+    var audioBufferMs: Int
+        get() = TinyPrefs.getInt(k("bionicAudioBuf", "audioBuf"), 0)
+        set(v) = TinyPrefs.setInt(k("bionicAudioBuf", "audioBuf"), v)
+    /** Hidupkan mikrofon Android otomatis saat game dimulai (Direct Sound, perlu izin RECORD_AUDIO). */
+    var micAuto by bool("bionicMicAuto", "micAuto", false)
+    /** Monitor realtime (mik -> speaker) otomatis bersama mikrofon. */
+    var micMonitorAuto by bool("bionicMicMonitor", "micMon", false)
     var dxvkAsyncCache by bool("bionicDxvkAsyncCache", "dxvkAsyncCache", false)
 }
 

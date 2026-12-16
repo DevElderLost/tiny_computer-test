@@ -14,7 +14,7 @@ find_library(log-lib log)
 target_link_libraries(native-socket ${log-lib})
 
 # --- audio native langsung ke Android (tanpa PulseAudio): soket unix dari plugin ALSA di guest -> AAudio ---
-add_library(tinyaudio SHARED tinyaudio/tinyaudio_core.c tinyaudio/tinyaudio_jni.cpp)
+add_library(tinyaudio SHARED tinyaudio/tinyaudio_core.c tinyaudio/tinyaudio_jni.cpp tinyaudio/tinyaudio_mic.cpp)
 target_include_directories(tinyaudio PRIVATE tinyaudio)
 target_link_libraries(tinyaudio aaudio ${log-lib})
 

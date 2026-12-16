@@ -125,6 +125,20 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit) {
     var cpu by remember { mutableStateOf(bc.cpuList) }
     var startup by remember { mutableStateOf(bc.startup) }
     var winComp by remember { mutableStateOf(bc.winComponents) }
+    var glDrv by remember { mutableStateOf(bc.glDriver) }
+    var esync by remember { mutableStateOf(bc.esync) }
+    var ntsync by remember { mutableStateOf(bc.ntsync) }
+    var fastYield by remember { mutableStateOf(bc.fastYield) }
+    var offscreen by remember { mutableStateOf(bc.offscreenCheck) }
+    var glThread by remember { mutableStateOf(bc.glThread) }
+    var wineDebug by remember { mutableStateOf(bc.wineDebug) }
+    var audioDrv by remember { mutableStateOf(bc.audioDriver) }
+    var audioBuf by remember { mutableStateOf(bc.audioBufferMs) }
+    var audioApi by remember { mutableStateOf(bc.audioApi) }
+    var oboeBuf by remember { mutableStateOf(bc.oboeBuffer) }
+    var pulseLat by remember { mutableStateOf(bc.pulseLatency) }
+    var micAuto by remember { mutableStateOf(bc.micAuto) }
+    var micMon by remember { mutableStateOf(bc.micMonitorAuto) }
 
     DeckGroup(
         if (id == BionicContainers.DEFAULT) "Container Default" else "Container: $name",
@@ -275,6 +289,78 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit) {
             DeckToggleRow("DXVK Async cache", "DXVK_GPLASYNCCACHE=1 (build gplasync).", dxvkAsyncCache) {
                 dxvkAsyncCache = it; bc.dxvkAsyncCache = it
             }
+        val glZink = remember { com.example.tiny_computer.core.BionicOpenGl.available(ctx, "zink") }
+        val glFd = remember { com.example.tiny_computer.core.BionicOpenGl.available(ctx, "freedreno") }
+        DeckChoiceRow(
+            "OpenGL driver",
+            "Auto: the OpenGL of the Proton/core (Zink). Zink / Freedreno: Mesa packages from Winlator-Ludashi, placed first in the library path so they " +
+                "work with any Proton. Freedreno (kgsl) does not work with Wayland EGL (needs a DRM render node), so with the direct Wayland graphics path Zink is used " +
+                "instead (same as Winlator); Freedreno is only effective with the Zink/Vortek (X11) graphics path. A driver missing from the APK falls back to Auto. Applies on the next launch.",
+            listOf(
+                "auto" to "Auto (package)",
+                "zink" to if (glZink) "Zink (Mesa 24.3, Winlator)" else "Zink (not in APK)",
+                "freedreno" to if (glFd) "Freedreno (Mesa 26.3, Winlator)" else "Freedreno (not in APK)",
+            ),
+            glDrv,
+        ) { glDrv = it; bc.glDriver = it }
+        DeckToggleRow("Mesa GL thread", "mesa_glthread + GALLIUM_THREAD: offloads OpenGL calls to a thread; can help CPU-bound OpenGL games, can break some.", glThread) {
+            glThread = it; bc.glThread = it
+        }
+        DeckToggleRow("ESYNC", "WINEESYNC=1: eventfd synchronisation, lighter than server round-trips (default on).", esync) { esync = it; bc.esync = it }
+        DeckToggleRow("NTSYNC (user-space)", "WINENTSYNC=1: Wine NT sync in user space (Android has no /dev/ntsync). Default on.", ntsync) { ntsync = it; bc.ntsync = it }
+        DeckToggleRow("Fast yield", "WINE_FAST_YIELD=1: cheaper sched_yield, less CPU use in busy-wait loops.", fastYield) { fastYield = it; bc.fastYield = it }
+        DeckToggleRow("Offscreen check 100 ms", "WINE_OFFSCREEN_CHECK_MS=100: checks offscreen windows less often (Proton builds that support it).", offscreen) {
+            offscreen = it; bc.offscreenCheck = it
+        }
+        DeckChoiceRow(
+            "Wine log level", "Less logging is lighter: Off = WINEDEBUG=-all. Crash map adds +seh +loaddll (heavy). Default: errors + waylanddrv warnings. Shortcut env WINEDEBUG=... overrides.",
+            listOf("" to "Default", "off" to "Off (-all)", "errors" to "Errors only", "crash" to "Crash map (+seh,+loaddll)"), wineDebug,
+        ) { wineDebug = it; bc.wineDebug = it }
+        DeckChoiceRow(
+            "Audio driver",
+            "Direct Sound: winealsa -> ALSA tinyaudio plugin -> AAudio in the app (low latency, microphone support). " +
+                "ALSA (Oboe): winealsa -> Oboe plugin inside Wine (AAudio/OpenSL ES). " +
+                "PulseAudio: winepulse -> PulseAudio of Tiny (port ${Cfg.defaultAudioPort}). " +
+                "PulseAudio GN: winepulse -> GameNative PulseAudio daemon with an AAudio sink. " +
+                "The ALSA drivers need winealsa + libasound.so.2 in the Proton/core, otherwise PulseAudio is used (see launch log, lines starting with \"audio:\"). Applies on the next launch.",
+            listOf(
+                "auto" to "Auto (Direct Sound)", "direct" to "Direct Sound (ALSA)", "oboe" to "ALSA (Oboe)",
+                "pulse" to "PulseAudio (Tiny)", "pulsegn" to "PulseAudio GN",
+            ),
+            audioDrv,
+        ) { audioDrv = it; bc.audioDriver = it }
+        if (audioDrv == "oboe" || audioDrv == "pulsegn") {
+            DeckChoiceRow(
+                "Audio API", "AAudio or OpenSL ES for Oboe / PulseAudio GN (ALSA_USE_SLES / PULSEAUDIO_API).",
+                listOf("auto" to "Auto", "aaudio" to "AAudio", "opensles" to "OpenSL ES"), audioApi,
+            ) { audioApi = it; bc.audioApi = it }
+        }
+        if (audioDrv == "oboe") {
+            DeckChoiceRow(
+                "ALSA buffer (Oboe)", "ALSA_BUFFER_SIZE in bytes (multiples of 512).",
+                listOf(0 to "Default") + listOf(512, 1024, 2048, 4096, 8192, 16384).map { it to "$it B" }, oboeBuf,
+            ) { oboeBuf = it; bc.oboeBuffer = it }
+        }
+        if (audioDrv == "pulsegn") {
+            DeckChoiceRow(
+                "Pulse latency (GN)", "PULSE_LATENCY_MSEC.",
+                listOf(0 to "Default") + listOf(10, 20, 40, 60, 90, 120).map { it to "$it ms" }, pulseLat,
+            ) { pulseLat = it; bc.pulseLatency = it }
+        }
+        DeckChoiceRow(
+            "Direct Sound buffer", "Lower = less delay, higher = fewer crackles. Default follows Settings > Audio.",
+            listOf(0 to "Default") + listOf(20, 30, 40, 60, 80, 120).map { it to "$it ms" },
+            audioBuf,
+        ) { audioBuf = it; bc.audioBufferMs = it }
+        DeckToggleRow(
+            "Microphone on at start (Direct Sound)",
+            "Streams the Android microphone to Wine (ALSA tinymic, 48 kHz mono). Needs the RECORD_AUDIO permission; it can also be switched during the game in the session menu, tab Sound.",
+            micAuto,
+        ) { micAuto = it; bc.micAuto = it }
+        DeckToggleRow(
+            "Real-time mic monitor", "Plays the microphone through the speaker/headphones while it is on (use headphones to avoid feedback).",
+            micMon,
+        ) { micMon = it; bc.micMonitorAuto = it }
         note?.let { DeckNote(it) }
         DeckActionRow("Reset prefix", "Deletes this container's prefix (its game data is lost); it is recreated on the next launch.", "Reset") {
             if (busy != null) return@DeckActionRow

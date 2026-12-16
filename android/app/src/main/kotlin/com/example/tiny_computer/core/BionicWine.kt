@@ -435,8 +435,22 @@ object BionicWine {
             runCatching { WaylandWrapper.icd(ctx) }.onFailure { Log.w(TAG, "wrapper Wayland", it) }.getOrNull()
                 ?.let { env += "TINY_BIONIC_WLWRAPPER_ICD" to it.absolutePath }
         }
+        env += perfEnv(bc)
+        runCatching { BionicOpenGl.resolve(ctx, bc.glDriver) }.onFailure { Log.w(TAG, "driver OpenGL", it) }.getOrNull()?.let { (name, dir) ->
+            env += "TINY_BIONIC_GL" to name
+            env += "TINY_BIONIC_GL_DIR" to dir.absolutePath
+            // Freedreno tidak jalan di EGL Wayland: siapkan Zink sebagai cadangan yang dipakai skrip pada jalur Wayland langsung
+            if (name == BionicOpenGl.FREEDRENO) runCatching { BionicOpenGl.resolve(ctx, BionicOpenGl.ZINK) }.getOrNull()
+                ?.let { env += "TINY_BIONIC_GL_ZINK_DIR" to it.second.absolutePath }
+        }
         env += dxvkEnv(bc) // sebelum env shortcut: DXVK_FRAME_RATE / DXVK_CONFIG di shortcut menimpa
         env += "TINY_BIONIC_AUDIO" to Cfg.defaultAudioPort.toString()
+        // Direct Sound (winealsa -> tinyaudio -> AAudio) + mik; tanpa itu (pulse/gagal) skrip memakai PulseAudio tiny
+        run {
+            val audio = runCatching { BionicAudio.prepare(ctx, appId, bc, start = prepareStatus == null) }
+                .onFailure { Log.w(TAG, "audio bionic", it) }.getOrNull()
+            if (audio != null) env += audio.toList() else env += "TINY_BIONIC_AUDIODRV" to "pulse"
+        }
         env += "TINY_BIONIC_DISPLAY" to ":4"
         if (work.isNotEmpty()) env += "TINY_BIONIC_WORKDIR" to work
         runCatching {
@@ -513,6 +527,22 @@ object BionicWine {
     }
 
     /** Mematikan semua proses Wine bionic prefix kita (wineserver melepas diri dari pohon proses peluncur). */
+    /** Opsi performa Wine ala Winlator; env shortcut (ditambahkan sesudahnya) tetap menimpa. */
+    private fun perfEnv(bc: BionicSettings): List<Pair<String, String>> {
+        val e = ArrayList<Pair<String, String>>()
+        e += "WINEESYNC" to if (bc.esync) "1" else "0"
+        e += "WINENTSYNC" to if (bc.ntsync) "1" else "0"
+        if (bc.fastYield) e += "WINE_FAST_YIELD" to "1"
+        if (bc.offscreenCheck) e += "WINE_OFFSCREEN_CHECK_MS" to "100"
+        if (bc.glThread) { e += "mesa_glthread" to "true"; e += "GALLIUM_THREAD" to "1" }
+        when (bc.wineDebug) {
+            "off" -> e += "WINEDEBUG" to "-all"
+            "errors" -> e += "WINEDEBUG" to "err+all"
+            "crash" -> e += "WINEDEBUG" to "err+all,fixme-all,+seh,+loaddll"
+        }
+        return e
+    }
+
     fun killAll(ctx: Context = TinyEnv.app) {
         val mark = "WINEPREFIX=${File(root(ctx), "compat").absolutePath}/"
         val me = android.os.Process.myPid()

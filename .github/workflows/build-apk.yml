@@ -540,6 +540,36 @@ jobs:
           cp wrapper-wayland-out/wrapper-wayland.tzst android/app/src/main/assets/graphics_driver/wrapper-wayland.tzst
           echo "Wrapper Wayland dimasukkan ke APK: $(du -h android/app/src/main/assets/graphics_driver/wrapper-wayland.tzst | cut -f1)"
 
+      # ---- Driver OpenGL Mesa (Zink 24.3, Freedreno 26.3) dari Winlator-Ludashi -> assets/bionic/opengl ----
+      # Opsional: bila unduhan gagal, APK tetap dibuat dan opsi OpenGL driver memakai bawaan paket. Ganti ref lewat env LUDASHI_GL_REF.
+      - name: Fetch Mesa OpenGL drivers (Winlator-Ludashi)
+        continue-on-error: true
+        run: |
+          set -u
+          REF="${LUDASHI_GL_REF:-4.1-plus-5.0}"
+          D=android/app/src/main/assets/bionic/opengl
+          mkdir -p "$D"
+          for n in zink freedreno; do
+            curl -fsSL --retry 3 -o "$D/opengl_$n.tzst" \
+              "https://github.com/DevElderLost/Winlator-Ludashi-test/raw/$REF/app/src/main/assets/graphics_driver/opengl_$n.tzst" \
+              && zstd -t "$D/opengl_$n.tzst" && echo "OpenGL $n: $(du -h "$D/opengl_$n.tzst" | cut -f1)" \
+              || { rm -f "$D/opengl_$n.tzst"; echo "::warning::opengl_$n.tzst tidak bisa diambil; opsi OpenGL $n tidak tersedia di APK ini."; }
+          done
+
+      # ---- Plugin ALSA tinyaudio untuk Wine BIONIC (Direct Sound + mikrofon), dibuild dengan NDK -> assets/bionic/directsound ----
+      # Berbeda dari extra/tinyaudio (glibc, guest proot). Hanya butuh header ALSA host (libasound2-dev) + NDK.
+      - name: Build bionic ALSA tinyaudio plugin and bundle into APK assets
+        continue-on-error: true
+        run: |
+          set -euo pipefail
+          sudo apt-get install -y -q libasound2-dev
+          export ANDROID_NDK_ROOT="${ANDROID_NDK_ROOT:-$ANDROID_HOME/ndk/27.0.12077973}"
+          bash extra/tinyaudio-bionic/build.sh "$PWD/tinyaudio-bionic-out"
+          test -s tinyaudio-bionic-out/libasound_module_pcm_tinyaudio.so
+          mkdir -p android/app/src/main/assets/bionic/directsound
+          cp tinyaudio-bionic-out/libasound_module_pcm_tinyaudio.so android/app/src/main/assets/bionic/directsound/
+          echo "Plugin Direct Sound bionic dimasukkan ke APK: $(du -h android/app/src/main/assets/bionic/directsound/libasound_module_pcm_tinyaudio.so | cut -f1)"
+
       # ---- Core Wine bionic (DroidDeck-Bionic) dibungkus ke APK: hanya core, tanpa Wine/Proton/lib/prefix ----
       # Hasil: assets/bionic/bionic-core.tzst; dipasang tombol "Install bionic core" (BionicWine.install), tanpa unduhan di perangkat.
       - name: Resolve DroidDeck-Bionic core release

@@ -66,3 +66,24 @@ mencatat `0 zero-copy frames` walau swapchain AHB (UBWC) sudah dibuat, dan semua
 Winlator-Ludashi untuk game dari Shortcut, `nativeSetHideShell`) membuang window explorer.exe sehingga scene mengikuti window game.
 Default `WINEDEBUG` tidak lagi memuat `+seh,+loaddll` (membanjiri log); pasang di env shortcut bila perlu.
 
+
+## Audio: Direct Sound (ALSA -> AAudio) dan mikrofon
+Setelan container > **Audio driver**: Auto/Direct Sound atau PulseAudio.
+- Direct Sound: `winealsa.drv` -> plugin ALSA `tinyaudio` (dibuild NDK di CI: `extra/tinyaudio-bionic`, asset `bionic/directsound`)
+  -> soket `tmp/.tinyaudio` -> server AAudio di aplikasi (`cpp/tinyaudio`). `ALSA_CONFIG_PATH` menunjuk ke `files/bionic/directsound/asound.conf`
+  dan registry prefix `HKCU\Software\Wine\Drivers\Audio=alsa` ditulis sekali (penanda `.tiny-audio`).
+- Butuh `winealsa.so` DAN `libasound.so.2` bionic di paket Wine/core. Bila salah satunya tidak ada, skrip otomatis memakai PulseAudio
+  (log: baris `audio paket:` dan `audio:`).
+- Mikrofon: AAudio input -> `tmp/.tinymic` -> plugin `tinymic` (ALSA capture default, S16 mono 48 kHz), plus monitor realtime. Saklar di
+  setelan container (otomatis saat mulai) dan di menu sesi tab Sound; perlu izin RECORD_AUDIO.
+- Driver lain (diport dari Winlator-Ludashi): **ALSA (Oboe)** (plugin `android_alsa` dari asset `bionic/oboe`, env `ALSA_USE_SLES`/`ALSA_BUFFER_SIZE`)
+  dan **PulseAudio GN** (daemon GameNative dari asset `bionic/pulse-gn`, modul AAudio, soket `tmp/.pulse-gn`; libpulse varian GN
+  disalin ke `files/bionic/pulse-client`, env `PULSEAUDIO_API`/`PULSE_LATENCY_MSEC`). Keduanya ALSA butuh `winealsa.so` + `libasound.so.2`
+  di paket; PulseAudio GN butuh `winepulse.so`.
+
+## Performa dan OpenGL (setelan container)
+- **OpenGL driver**: auto (bawaan paket/core) | Zink | Freedreno, paket Mesa dari Winlator-Ludashi (`assets/bionic/opengl/opengl_<nama>.tzst`, diambil CI,
+  dipasang ke `files/bionic/opengl/<nama>`, ditaruh paling depan LD_LIBRARY_PATH). Freedreno (kgsl) tidak jalan di EGL Wayland; pada jalur Wayland
+  langsung skrip memakai Zink (seperti Winlator). Log: baris `OpenGL:`.
+- ESYNC, NTSYNC, Fast yield (`WINE_FAST_YIELD`), Offscreen check (`WINE_OFFSCREEN_CHECK_MS=100`), Mesa GL thread, level log Wine. CPU list/topologi
+  (`WINE_CPU_TOPOLOGY`) sudah ada sebelumnya.

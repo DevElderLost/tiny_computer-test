@@ -41,7 +41,7 @@ object SoundControl {
      * Seperti [micAllowed] tetapi untuk aplikasi Shortcut [app]: mode suara milik Shortcut itu (Pulse/ALSA) menang atas
      * pengaturan global; `null` (desktop) memakai pengaturan global.
      */
-    fun micAllowedFor(app: String?): Boolean = when (if (app == null) null else ShortcutPrefs.get(app).sound) {
+    fun micAllowedFor(app: String?): Boolean = if (BionicAudio.activeFor(app)) true else when (if (app == null) null else ShortcutPrefs.get(app).sound) {
         ShortcutPrefs.SOUND_PULSE -> true
         ShortcutPrefs.SOUND_ALSA -> false
         else -> micAllowed
@@ -74,9 +74,24 @@ object SoundControl {
         if (directMode) stopMic(ctx)
     }
 
+    /** Wine bionic (Direct Sound): mik/monitor dikendalikan lewat server tinyaudio, bukan pulseaudio/guest. */
+    private var bionicMode = false
+
+    /** Dipanggil [BionicAudio] saat mik dinyalakan otomatis saat game dimulai. */
+    fun bionicMicState(on: Boolean, monitor: Boolean) { bionicMode = true; micOn = on; monitorOn = on && monitor }
+
     /** Hidupkan mikrofon; false bila ditolak (mode Direct, atau izin RECORD_AUDIO belum diberikan). */
     fun startMic(ctx: Context, app: String? = null): Boolean {
         if (!micAllowedFor(app)) return false
+        if (BionicAudio.activeFor(app)) {
+            if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
+                ctx.findActivity()?.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 2)
+                return false
+            }
+            if (!TinyAudio.setMicEnabled(true)) return false
+            bionicMode = true; micOn = true
+            return true
+        }
         if (micOn) return true
         if (ctx.checkSelfPermission(Manifest.permission.RECORD_AUDIO) != PackageManager.PERMISSION_GRANTED) {
             ctx.findActivity()?.requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 2)
@@ -91,6 +106,12 @@ object SoundControl {
     }
 
     fun stopMic(ctx: Context) {
+        if (bionicMode) {
+            bionicMode = false
+            TinyAudio.setMicEnabled(false) // sekaligus mematikan monitor
+            micOn = false; monitorOn = false
+            return
+        }
         if (!micOn && !monitorOn) return
         if (Launcher.guiStarted) TermSessions.forCurrent(ctx).writeLine(Launcher.micStopCommand(MIC_SOCKET)) // modul loopback ikut dibongkar
         else runInGuest(ctx, Launcher.micStopCommand(MIC_SOCKET))
@@ -103,6 +124,7 @@ object SoundControl {
     /** Monitor realtime; hanya bisa menyala selama mikrofon hidup. */
     fun setMonitor(ctx: Context, on: Boolean) {
         if (on && !micOn) return
+        if (bionicMode) { if (TinyAudio.setMicMonitor(on) || !on) monitorOn = on; return }
         runInGuest(ctx, Launcher.micMonitorCommand(on))
         monitorOn = on
     }
@@ -112,6 +134,7 @@ object SoundControl {
      * saklar tetap "hidup" padahal tidak ada suara yang mengalir. Dipanggil dari LaunchedEffect(micOn).
      */
     suspend fun watchMic(ctx: Context) {
+        if (bionicMode) return // server tinyaudio tidak punya thread/soket guest yang perlu dipantau
         var waited = 0
         while (micOn) {
             delay(1000)
