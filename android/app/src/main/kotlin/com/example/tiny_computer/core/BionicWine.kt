@@ -532,11 +532,10 @@ object BionicWine {
     /** Opsi performa Wine ala Winlator; env shortcut (ditambahkan sesudahnya) tetap menimpa. */
     private fun perfEnv(bc: BionicSettings): List<Pair<String, String>> {
         val e = ArrayList<Pair<String, String>>()
-        e += "WINEESYNC" to if (bc.esync) "1" else "0"
         e += "WINENTSYNC" to if (bc.ntsync) "1" else "0"
-        if (bc.fastYield) e += "WINE_FAST_YIELD" to "1"
-        if (bc.offscreenCheck) e += "WINE_OFFSCREEN_CHECK_MS" to "100"
-        if (bc.glThread) { e += "mesa_glthread" to "true"; e += "GALLIUM_THREAD" to "1" }
+        // bawaan Winlator bila tidak ada di env container (env container ditambahkan sesudahnya dan menimpa)
+        e += "WINE_FAST_YIELD" to "1"
+        e += "WINE_OFFSCREEN_CHECK_MS" to "100"
         when (bc.wineDebug) {
             "off" -> e += "WINEDEBUG" to "-all"
             "errors" -> e += "WINEDEBUG" to "err+all"

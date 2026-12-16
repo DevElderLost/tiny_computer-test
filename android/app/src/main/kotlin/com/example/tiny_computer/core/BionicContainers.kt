@@ -60,12 +60,8 @@ class BionicSettings(val id: String) {
     var dxvkAsync by bool("bionicDxvkAsync", "dxvkAsync", false)
     /** Driver OpenGL: auto (bawaan paket/core: Zink) | zink (Mesa Zink Winlator-Ludashi) | freedreno (Mesa Freedreno/kgsl Winlator-Ludashi). */
     var glDriver by str("bionicGlDriver", "glDrv", "auto")
-    /** Sinkronisasi/performa Wine (seperti Winlator): esync, ntsync, fast yield, cek offscreen, GL thread. */
-    var esync by bool("bionicEsync", "esync", true)
+    /** Sinkronisasi/performa Wine (seperti Winlator): ntsync (esync, fast yield, cek offscreen, GL thread diatur lewat envVars). */
     var ntsync by bool("bionicNtsync", "ntsync", true)
-    var fastYield by bool("bionicFastYield", "fastYield", true)
-    var offscreenCheck by bool("bionicOffscreen", "offscreen", true)
-    var glThread by bool("bionicGlThread", "glThread", false)
     /** Level log Wine: "" (bawaan) | off | errors | crash. */
     var wineDebug by str("bionicWineDebug", "wineDebug", "")
     /** Driver audio Wine: auto (Direct Sound bila tersedia) | direct (winealsa -> plugin tinyaudio -> AAudio) | pulse (winepulse -> PulseAudio tiny). */
