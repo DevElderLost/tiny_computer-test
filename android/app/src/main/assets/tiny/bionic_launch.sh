@@ -546,16 +546,21 @@ apply_startup() {
   awk -v mode="${TINY_BIONIC_STARTUP:-normal}" '
     BEGIN {
       n = split("BITS:3 Eventlog:2 FontCache:3 FontCache3.0.0.0:3 HTTP:3 LanmanServer:3 MountMgr:2 MSIServer:3 NDIS:2 nsiproxy:3 PlugPlay:2 RpcSs:3 scardsvr:3 Schedule:3 SharedGpuResources:2 Spooler:3 StiSvc:3 TermService:3 TrkWks:3 W32Time:3 winebus:2 winehid:2 Winmgmt:3 wuauserv:3", a, " ")
+      # RpcSs (COM/OLE), nsiproxy (network) and SharedGpuResources (DXVK) are never disabled: games hang without them
+      m = split("bits lanmanserver schedule spooler stisvc termservice trkwks w32time wuauserv scardsvr http msiserver", e, " ")
+      for (i = 1; i <= m; i++) optional[e[i]] = 1
+      m = split("eventlog fontcache fontcache3.0.0.0 ndis winmgmt", g, " ")
+      for (i = 1; i <= m; i++) extra[g[i]] = 1
       for (i = 1; i <= n; i++) { split(a[i], b, ":"); k = tolower(b[1]); v = b[2]
-        keep = (k == "winebus" || k == "winehid" || k == "mountmgr" || k == "plugplay")
-        if (mode == "essential" && !keep && k != "rpcss" && k != "nsiproxy" && k != "sharedgpuresources") v = 4
-        if (mode == "aggressive" && !keep) v = 4
+        if (mode == "essential" && (k in optional)) v = 4
+        if (mode == "aggressive" && ((k in optional) || (k in extra))) v = 4
         want[k] = v }
     }
     /^\[/ { svc = ""; l = tolower($0)
       if (l ~ /^\[system\\\\(currentcontrolset|controlset00[12])\\\\services\\\\[^\\]+\]/) { sub(/\].*/, "", l); sub(/.*\\/, "", l); svc = l } }
     svc in want && /^"Start"=dword:/ { printf "\"Start\"=dword:%08x\n", want[svc]; next }
     { print }' "$R" > "$R.tiny" && mv "$R.tiny" "$R"
+  echo "startup selection: ${TINY_BIONIC_STARTUP:-normal} (RpcSs stays enabled)"
 }
 # Native Windows components: copy the enabled DLLs, restore builtins for disabled ones
 apply_wincomponents() {
