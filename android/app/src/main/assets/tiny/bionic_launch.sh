@@ -337,13 +337,13 @@ esac
 case "$AUDIODRV" in direct|oboe) ;; *) unset ALSA_CONFIG_PATH TINYAUDIO_SOCKET TINYAUDIO_MIC_SOCKET ALSA_USE_SLES ALSA_BUFFER_SIZE ;; esac
 case "$AUDIODRV" in pulsegn) ;; *) unset PULSEAUDIO_API PULSE_LATENCY_MSEC ;; esac
 [ "$AUDIODRV" = pulse ] && echo "audio: PulseAudio tiny ${PULSE_SERVER:-tidak ada PULSE_SERVER}"
-# libfakeinput: bawaan paket core, atau build APK (extra/fakeinput + pengalihan /dev/input ala Winlator) bila ada.
-# TINY_BIONIC_FAKEINPUT=off di env shortcut memaksa kembali ke salinan paket core.
+# libfakeinput tetap bawaan paket core. Lib kecil APK (extra/fakeinput/devdir_redirect.c) ditambahkan SETELAHNYA
+# untuk opendir("/dev/input") dan /dev (logika Winlator). TINY_BIONIC_DEVDIR=off di env shortcut mematikannya.
 FAKEINPUT=$PACK/preload/libfakeinput.so
-if [ "${TINY_BIONIC_FAKEINPUT:-}" != off ] && [ -f "${TINY_BIONIC_FAKEINPUT_LIB:-/nonexistent}" ]; then
-  FAKEINPUT=$TINY_BIONIC_FAKEINPUT_LIB
+if [ "${TINY_BIONIC_DEVDIR:-}" != off ] && [ -f "${TINY_BIONIC_DEVDIR_LIB:-/nonexistent}" ]; then
+  FAKEINPUT=$FAKEINPUT:$TINY_BIONIC_DEVDIR_LIB
   export FAKE_BIONIC_DEVDIR=1
-  echo "pad: libfakeinput APK ($FAKEINPUT)"
+  echo "pad: pengalihan /dev/input aktif ($TINY_BIONIC_DEVDIR_LIB)"
 fi
 PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$FAKEINPUT
 if [ "$WD" = "$F" ]; then

@@ -2199,53 +2199,10 @@ EXPORT int statx(int dirfd, const char *path, int flags, unsigned mask, struct s
 }
 #endif
 
-// Wine bionic langsung di Android (tanpa proot, tanpa bind /dev/input): logika "devinput" Winlator.
-// winebus (mode langsung, "Container detected, bypassing udevd") memindai opendir("/dev/input") dan
-// opendir/inotify("/dev"); SELinux untrusted_app menolak ketiganya (EACCES), sehingga backend UDEV tidak
-// pernah melihat node evdev palsu walau open/stat/scandir/inotify("/dev/input") sudah dialihkan.
-// Hanya aktif bila peluncur bionic mengatur FAKE_BIONIC_DEVDIR=1; jalur Linux (proot) tidak berubah.
-static bool bionic_devdir() {
-  static const bool on = [] {
-    const char *v = getenv("FAKE_BIONIC_DEVDIR");
-    return v && *v && strcmp(v, "0") != 0;
-  }();
-  return on;
-}
-
-static bool is_dev_input_dir(const char *p) {
-  return p && (!strcmp(p, "/dev/input") || !strcmp(p, "/dev/input/"));
-}
-
-static bool is_dev_root_dir(const char *p) {
-  return p && (!strcmp(p, "/dev") || !strcmp(p, "/dev/"));
-}
-
-static bool bionic_dev_denied(int err) { return err == EACCES || err == EPERM || err == ENOENT; }
-
-// Folder kosong pengganti /dev (saudara folder node evdev palsu): winebus memindainya untuk "hidraw*"
-// dan memantaunya lewat inotify; kosong berarti tidak ada hidraw, tanpa peringatan izin.
-static const char *bionic_dev_fallback() {
-  static std::string path;
-  static std::once_flag once;
-  std::call_once(once, [] {
-    path = std::string(fake_hook_dir()) + "/../devdir";
-    syscall(SYS_mkdirat, AT_FDCWD, path.c_str(), 0755);
-  });
-  return path.c_str();
-}
-
 EXPORT DIR *opendir(const char *name) {
   static auto real = reinterpret_cast<DIR *(*)(const char *)>(dlsym(RTLD_NEXT, "opendir"));
-  const bool bionic = bionic_devdir();
-  if (bionic && is_dev_input_dir(name)) name = fake_hook_dir();
   DIR *dir = real(name);
   if (!dir) {
-    const int err = errno;
-    if (bionic && is_dev_root_dir(name) && bionic_dev_denied(err)) {
-      dir = real(bionic_dev_fallback());
-      if (dir) return dir;
-      errno = err;
-    }
     note_sys_failure(AT_FDCWD, name);
     std::string listing = deck_listing_for(name);
     if (!listing.empty()) dir = real(listing.c_str());
@@ -2639,14 +2596,7 @@ EXPORT int inotify_add_watch(int fd, const char *pathname, uint32_t mask) {
     }
   }
 
-  const char *requested = pathname;
   int ret = my_inotify_add_watch(fd, pathname, mask);
-  if (ret < 0 && bionic_devdir() && is_dev_root_dir(requested) && bionic_dev_denied(errno)) {
-    // winebus create_inotify() memantau /dev untuk hidraw baru: arahkan ke folder pengganti yang boleh dibaca.
-    const int err = errno;
-    ret = my_inotify_add_watch(fd, bionic_dev_fallback(), mask);
-    if (ret < 0) errno = err;
-  }
   if (fake_path)
     free(fake_path);
   return ret;

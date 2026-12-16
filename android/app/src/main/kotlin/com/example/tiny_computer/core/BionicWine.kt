@@ -473,9 +473,9 @@ object BionicWine {
             val i = kv.indexOf('=')
             if (i > 0) env += kv.substring(0, i) to kv.substring(i + 1)
         }
-        // libfakeinput bionic buatan APK (pengalihan opendir/inotify /dev/input + /dev seperti Winlator); skrip memakainya bila ada
-        File(ctx.applicationInfo.nativeLibraryDir, "libfakeinput_bionic.so").takeIf { it.isFile }
-            ?.let { env += "TINY_BIONIC_FAKEINPUT_LIB" to it.absolutePath }
+        // lib kecil pengalihan opendir/inotify /dev/input + /dev seperti Winlator; skrip mem-preload-nya setelah libfakeinput paket core
+        File(ctx.applicationInfo.nativeLibraryDir, "libtinydevdir.so").takeIf { it.isFile }
+            ?.let { env += "TINY_BIONIC_DEVDIR_LIB" to it.absolutePath }
         // preset FEX dari setelan bionic (kosong = bawaan skrip); env shortcut di bawah tetap menimpanya
         if (emuDir == null) env += BionicFex.env(bc) // preset FEX_* hanya berlaku bila FEX yang dipakai
         // env container (seperti Winlator); TINY_* dilewati karena sisi aplikasi hanya membacanya dari env shortcut
