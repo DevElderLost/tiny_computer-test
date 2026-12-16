@@ -183,6 +183,29 @@ case "$GFX" in
     OVR="$OVR;winex11.drv=d"
     LIBS=$WLIB:$PACK/lib:/system/lib64
     echo "tampilan: Wayland langsung ($RTD/$WAYLAND_DISPLAY)"
+    # Loader Vulkan untuk winewayland.drv. Proton impor memakai winewayland.drv bawaan Wine (bukan buatan DroidDeck): ia membuka
+    # libvulkan.so lewat dlopen lalu mencari vkCreateWaylandSurfaceKHR dkk. Tanpa loader dengan WSI Wayland di LD_LIBRARY_PATH,
+    # dlopen jatuh ke /system/lib64/libvulkan.so (loader Android, tanpa simbol Wayland) dan Wine berhenti dengan
+    # "err:vulkan:vulkan_driver_init Failed to initialize the driver vulkan functions, status 0xc000007a" sebelum jendela game ada.
+    # Core DroidDeck-Bionic tidak membawa files/lib (dipilih per container), jadi loader dicari di semua tempat yang mungkin dan
+    # dipasang dengan kedua nama (libvulkan.so dan libvulkan.so.1) di folder paling depan.
+    VKFOUND= VKANY=
+    for f in "$WLIB"/libvulkan.so* "$WD"/lib/libvulkan.so* "$PACK"/lib/libvulkan.so* "$F"/lib/libvulkan.so* \
+             $(find "$TOOL" "$WD" -maxdepth 5 \( -name 'libvulkan.so' -o -name 'libvulkan.so.1*' \) 2>/dev/null); do
+      [ -f "$f" ] || continue
+      [ -n "$VKANY" ] || VKANY=$f
+      if grep -aq vkCreateWaylandSurfaceKHR "$f" 2>/dev/null; then VKFOUND=$f; break; fi
+    done
+    if [ -n "$VKFOUND" ]; then
+      mkdir -p "$COMPAT/vkloader"
+      ln -sf "$VKFOUND" "$COMPAT/vkloader/libvulkan.so"
+      ln -sf "$VKFOUND" "$COMPAT/vkloader/libvulkan.so.1"
+      LIBS=$COMPAT/vkloader:$LIBS
+      echo "loader Vulkan (WSI Wayland): $VKFOUND -> $COMPAT/vkloader/libvulkan.so{,.1}"
+    else
+      echo "PERINGATAN: tidak ada loader Vulkan dengan WSI Wayland (vkCreateWaylandSurfaceKHR) di paket Wine maupun core; kandidat tanpa simbol: ${VKANY:-tidak ada}."
+      echo "  winewayland.drv akan gagal dengan status 0xc000007a. Pasang ulang core DroidDeck-Bionic yang membawa libvulkan.so.1, atau pakai Proton yang membawa loader sendiri."
+    fi
     # Adapter Vulkan Wayland: wrapper Winlator-Ludashi (Pipetto wrapper-25 + patch Wayland/KGSL poll) menggantikan adapter
     # paket DroidDeck. Matikan (kembali ke adapter paket): TINY_BIONIC_WLWRAPPER=0 di env shortcut.
     if [ "${TINY_BIONIC_WLWRAPPER:-1}" != 0 ] && [ -f "${TINY_BIONIC_WLWRAPPER_ICD:-/nonexistent}" ]; then
