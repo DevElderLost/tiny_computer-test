@@ -51,11 +51,14 @@ object BionicImport {
     private const val CROSS86_AMD64 = "cross86-arm64ec.dll"
     private const val CROSS86_X86 = "cross86-wow64.dll"
 
+    const val BOX = "wowbox64"
+
     private fun layerRoot(ctx: Context, kind: String) = File(BionicWine.root(ctx), "$kind-import")
     fun layerList(ctx: Context, kind: String): List<String> = dirs(layerRoot(ctx, kind))
     private fun layerSelected(kind: String, bc: BionicSettings) = when (kind) {
         DXVK -> bc.dxvkImport
         CROSS86 -> bc.cross86Import
+        BOX -> bc.boxImport
         else -> bc.vkd3dImport
     }
 
@@ -92,9 +95,9 @@ object BionicImport {
         val p = profile(src)
         val type = p.optString("type").lowercase()
         val typeOk = type.startsWith(kind)
-        if (!typeOk) throw IOException("Ini bukan .wcp ${kind.uppercase()} (${p.optString("type")})")
+        if (!typeOk) throw IOException("This is not a .wcp ${kind.uppercase()} (${p.optString("type")})")
         val pkg = File(tmp, "pkg").apply { mkdirs() }
-        val files = p.optJSONArray("files") ?: throw IOException("profile.json tanpa daftar files")
+        val files = p.optJSONArray("files") ?: throw IOException("profile.json has no files list")
         var count = 0
         for (i in 0 until files.length()) {
             val item = files.getJSONObject(i)
@@ -108,21 +111,25 @@ object BionicImport {
             val from = File(src, item.optString("source"))
             // Cross86 juga membawa cross86-cache-service.exe di system32
             if (!(name.endsWith(".dll", true) || (kind == CROSS86 && name.endsWith(".exe", true))) || !from.isFile) continue
-            if (!from.canonicalPath.startsWith(src.canonicalPath + "/")) throw IOException("Jalur tidak aman: $from")
+            if (!from.canonicalPath.startsWith(src.canonicalPath + "/")) throw IOException("Unsafe path: $from")
             from.copyTo(File(pkg, "$arch/${name.lowercase()}"), overwrite = true)
             count++
         }
-        if (count == 0) throw IOException("Tidak ada DLL di dalam .wcp")
+        if (count == 0) throw IOException("No DLL inside the .wcp")
         if (kind == CROSS86) {
             val have = pkg.walkTopDown().filter { it.isFile }.map { it.name.lowercase() }.toSet()
-            if (CROSS86_AMD64 !in have || CROSS86_X86 !in have) throw IOException("Paket Cross86 harus berisi $CROSS86_AMD64 dan $CROSS86_X86 di \${system32}")
+            if (CROSS86_AMD64 !in have || CROSS86_X86 !in have) throw IOException("A Cross86 package must contain $CROSS86_AMD64 and $CROSS86_X86 in \${system32}")
             val lse = maxOf(countLse(File(pkg, "aarch64-windows/$CROSS86_AMD64")), countLse(File(pkg, "aarch64-windows/$CROSS86_X86")))
             File(pkg, "emulator.json").writeText(JSONObject().put("amd64", CROSS86_AMD64).put("x86", CROSS86_X86).put("lse", lse).toString())
+        }
+        if (kind == BOX) {
+            if (!File(pkg, "aarch64-windows/wowbox64.dll").isFile) throw IOException("A Box package must contain wowbox64.dll in \${system32}")
+            File(pkg, "emulator.json").writeText(JSONObject().put("amd64", "libarm64ecfex.dll").put("x86", "wowbox64.dll").toString())
         }
         val name = label(p)
         val dst = File(layerRoot(ctx, kind), name)
         dst.deleteTreeSafe()
-        if (!pkg.renameTo(dst)) throw IOException("Gagal memindahkan ${kind.uppercase()}")
+        if (!pkg.renameTo(dst)) throw IOException("Failed to move ${kind.uppercase()}")
         name
     }
 
@@ -134,7 +141,7 @@ object BionicImport {
 
     // ------------------------------------------------------------------ import
 
-    private fun decompress(input: InputStream): InputStream {
+    internal fun decompress(input: InputStream): InputStream {
         val b = BufferedInputStream(input, 1 shl 16)
         b.mark(4)
         val first = b.read()
@@ -142,7 +149,7 @@ object BionicImport {
         return when (first) {
             0x28 -> ZstdCompressorInputStream(b)
             0xFD -> XZCompressorInputStream(b)
-            else -> throw IOException("Bukan .wcp (harus tar.zst atau tar.xz)")
+            else -> throw IOException("Not a .wcp (must be tar.zst or tar.xz)")
         }
     }
 
@@ -167,11 +174,11 @@ object BionicImport {
 
     private fun extract(ctx: Context, uri: Uri, dest: File) {
         val base = dest.canonicalPath + "/"
-        val raw = ctx.contentResolver.openInputStream(uri) ?: throw IOException("Berkas tidak bisa dibuka")
+        val raw = ctx.contentResolver.openInputStream(uri) ?: throw IOException("Cannot open the file")
         val total = sizeOf(ctx, uri)
-        TaskProgress.update("Mengekstrak paket .wcp", 0)
+        TaskProgress.update("Extracting .wcp package", 0)
         raw.use { input ->
-            TarArchiveInputStream(decompress(CountingInput(input, total, "Mengekstrak paket .wcp", 0, 80))).use { tar -> untar(tar, dest, base, "") }
+            TarArchiveInputStream(decompress(CountingInput(input, total, "Extracting .wcp package", 0, 80))).use { tar -> untar(tar, dest, base, "") }
         }
     }
 
@@ -183,12 +190,12 @@ object BionicImport {
             val out = File(dest, name)
             // tolak jalur yang keluar dari folder tujuan (termasuk lewat symlink induk)
             val parent = out.parentFile!!.apply { mkdirs() }.canonicalPath + "/"
-            if (!parent.startsWith(base) || name.split('/').contains("..")) throw IOException("Jalur tidak aman: ${e.name}")
+            if (!parent.startsWith(base) || name.split('/').contains("..")) throw IOException("Unsafe path: ${e.name}")
             when {
                 e.isDirectory -> out.mkdirs()
                 e.isSymbolicLink -> { out.delete(); Os.symlink(e.linkName, out.path) }
                 e.isLink -> File(dest, e.linkName.removePrefix("./").removePrefix(strip)).let { src ->
-                    if (!src.canonicalPath.startsWith(base)) throw IOException("Hardlink tidak aman: ${e.name}")
+                    if (!src.canonicalPath.startsWith(base)) throw IOException("Unsafe hardlink: ${e.name}")
                     src.copyTo(out, overwrite = true)
                     Os.chmod(out.path, e.mode and 511)
                 }
@@ -212,7 +219,7 @@ object BionicImport {
 
     private fun profile(dir: File): JSONObject {
         val f = File(dir, "profile.json")
-        if (!f.isFile) throw IOException("profile.json tidak ada; bukan .wcp")
+        if (!f.isFile) throw IOException("profile.json is missing; not a .wcp")
         return JSONObject(f.readText())
     }
 
@@ -224,12 +231,12 @@ object BionicImport {
         val src = File(tmp, "src").apply { mkdirs() }
         extract(ctx, uri, src)
         val p = profile(src)
-        if (p.optString("type").lowercase() !in setOf("proton", "wine")) throw IOException("Ini bukan .wcp Proton/Wine (${p.optString("type")})")
-        val wine = p.optJSONObject("wine") ?: p.optJSONObject("proton") ?: throw IOException("profile.json tanpa bagian wine")
+        if (p.optString("type").lowercase() !in setOf("proton", "wine")) throw IOException("This is not a .wcp Proton/Wine (${p.optString("type")})")
+        val wine = p.optJSONObject("wine") ?: p.optJSONObject("proton") ?: throw IOException("profile.json has no wine section")
         val binPath = wine.optString("binPath", "bin")
         val libPath = wine.optString("libPath", "lib")
         val packName = wine.optString("prefixPack", "prefixPack.txz")
-        TaskProgress.update("Menyusun paket Proton", 82)
+        TaskProgress.update("Assembling Proton package", 82)
         // Pohon paket dipindahkan UTUH. Build proton-wayland-test menyimpan berkas aslinya di arm64-v8a/{bin,lib} dan
         // hanya menaruh symlink relatif bin -> arm64-v8a/bin, lib -> arm64-v8a/lib di akar; Wine menghitung jalur
         // data/nls dari tata letak asli itu. Memindahkan symlink bin/lib saja (cara lama) memutus tautannya, dan
@@ -237,36 +244,36 @@ object BionicImport {
         val files = File(tmp, "pkg/files").apply { mkdirs() }
         for (child in src.listFiles().orEmpty()) {
             if (child.name == "profile.json" || child.name == packName) continue
-            if (!child.renameTo(File(files, child.name))) throw IOException("Gagal memindahkan ${child.name}")
+            if (!child.renameTo(File(files, child.name))) throw IOException("Failed to move ${child.name}")
         }
         // profile.json yang memakai jalur lain (mis. binPath = "opt/bin"): sediakan bin/lib/share di akar bila belum ada
         for ((want, have) in listOf("bin" to binPath, "lib" to libPath)) {
             if (File(files, want).exists() || have == want) continue
-            if (!File(files, have).exists()) throw IOException("$have tidak ada di paket")
+            if (!File(files, have).exists()) throw IOException("$have is missing from the package")
             Os.symlink(have, File(files, want).path)
         }
         // jalur normal (bin/, lib/) lebih dulu; bila tidak ada/putus, arm64-v8a/ (cadangan yang sama dipakai bionic_launch.sh)
         val libDir = listOf("lib", "arm64-v8a/lib").map { File(files, it) }.firstOrNull { File(it, "wine/aarch64-unix").isDirectory }
-            ?: throw IOException("Hanya Proton arm64ec (lib/wine/aarch64-unix tidak ada di lib/ maupun arm64-v8a/lib/)")
+            ?: throw IOException("Only arm64ec Proton is supported (lib/wine/aarch64-unix not found in lib/ or arm64-v8a/lib/)")
         val binDir = listOf("bin", "arm64-v8a/bin").map { File(files, it) }.firstOrNull { File(it, "wineserver").exists() }
-            ?: throw IOException("bin/wineserver tidak ada di bin/ maupun arm64-v8a/bin/")
+            ?: throw IOException("bin/wineserver not found in bin/ or arm64-v8a/bin/")
         val loader = listOf(File(libDir, "wine/aarch64-unix/wine"), File(binDir, "wine")).firstOrNull { it.exists() }
-            ?: throw IOException("Loader Wine tidak ada (lib/wine/aarch64-unix/wine atau bin/wine)")
+            ?: throw IOException("Wine loader missing (lib/wine/aarch64-unix/wine or bin/wine)")
         loader.setExecutable(true, false)
         val pack = File(src, packName)
         if (pack.isFile) {
-            TaskProgress.update("Mengekstrak prefix bawaan Proton", 85)
+            TaskProgress.update("Extracting the Proton default prefix", 85)
             val pfx = File(files, "default_pfx").apply { mkdirs() }
             pack.inputStream().use { i ->
                 TarArchiveInputStream(decompress(i)).use { untar(it, pfx, pfx.canonicalPath + "/", ".wine/") }
             }
         }
         val name = label(p)
-        TaskProgress.update("Memasang $name", 97)
+        TaskProgress.update("Installing $name", 97)
         val dst = File(wineRoot(ctx), name)
         dst.deleteTreeSafe()
         File(BionicWine.root(ctx), "compat/$name").deleteTreeSafe()
-        if (!File(tmp, "pkg").renameTo(dst)) throw IOException("Gagal memindahkan paket")
+        if (!File(tmp, "pkg").renameTo(dst)) throw IOException("Failed to move the package")
         name
     }
 
@@ -275,16 +282,16 @@ object BionicImport {
         val src = File(tmp, "src").apply { mkdirs() }
         extract(ctx, uri, src)
         val p = profile(src)
-        if (!p.optString("type").equals("FEXCore", true)) throw IOException("Ini bukan .wcp FEXCore (${p.optString("type")})")
+        if (!p.optString("type").equals("FEXCore", true)) throw IOException("This is not a .wcp FEXCore (${p.optString("type")})")
         val pkg = File(tmp, "pkg").apply { mkdirs() }
         src.walkTopDown().filter { it.isFile && (it.name in FEX_DLLS || it.name in FEX_SOS) }.toList()
             .forEach { it.copyTo(File(pkg, it.name), overwrite = true) }
-        if (FEX_DLLS.any { !File(pkg, it).isFile }) throw IOException("libarm64ecfex.dll / libwow64fex.dll tidak lengkap")
+        if (FEX_DLLS.any { !File(pkg, it).isFile }) throw IOException("libarm64ecfex.dll / libwow64fex.dll incomplete")
         val lse = FEX_DLLS.maxOf { countLse(File(pkg, it)) }
         val name = label(p)
         val dst = File(fexRoot(ctx), name)
         dst.deleteTreeSafe()
-        if (!pkg.renameTo(dst)) throw IOException("Gagal memindahkan FEX")
+        if (!pkg.renameTo(dst)) throw IOException("Failed to move FEX")
         name to lse
     }
 

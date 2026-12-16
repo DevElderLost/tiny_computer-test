@@ -44,24 +44,39 @@ fun ContainersScreen(onRunApp: (String) -> Unit = {}) {
     var selected by rememberSaveable { mutableStateOf<String?>(null) }
     var rev by remember { mutableIntStateOf(0) }
     var confirmDelete by remember { mutableStateOf<BionicContainers.Info?>(null) }
+    var components by rememberSaveable { mutableStateOf(false) }
     val id = selected?.takeIf { BionicContainers.exists(ctx, it) }
 
     Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
-        if (id != null) {
+        if (components) {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                DeckHeaderIconAction(Icons.Filled.ArrowBack, "Kembali ke daftar container") { selected = null; rev++ }
-                ScreenTitle("Setelan container", BionicContainers.name(ctx, id))
+                DeckHeaderIconAction(Icons.Filled.ArrowBack, "Back to container list") { components = false; rev++ }
+                ScreenTitle("Components", "Install and delete Proton, DXVK, VKD3D, emulators and drivers")
+            }
+            ComponentsScreen()
+        } else if (id != null) {
+            Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+                DeckHeaderIconAction(Icons.Filled.ArrowBack, "Back to container list") { selected = null; rev++ }
+                ScreenTitle("Container settings", BionicContainers.name(ctx, id))
+                if (id != BionicContainers.DEFAULT) {
+                    DeckHeaderIconAction(Icons.Filled.Delete, "Delete container") {
+                        confirmDelete = BionicContainers.list(ctx).firstOrNull { it.id == id }
+                    }
+                }
             }
             BionicContainerSettings(id) { selected = null; rev++ }
         } else {
-            ScreenTitle("Containers", "Container Wine bionic: prefix dan Proton sendiri-sendiri")
+            ScreenTitle("Containers", "Bionic Wine containers: separate prefix and Proton for each")
             BionicCoreGroup()
+            DeckGroup("Components") {
+                DeckActionRow("Bionic components", "Proton, DXVK, VKD3D, Box, Cross86, FEX, drivers", "Open") { components = true }
+            }
             DeckGroup(
                 "Container",
-                help = "Tiap container punya prefix Wine, Proton, DXVK/VKD3D, emulator x86, Turnip dan opsi grafis sendiri. " +
-                    "Pilih container yang dipakai sebuah shortcut .exe di setelan Shortcut. Tekan ikon setelan untuk mengatur container.",
+                help = "Each container has its own Wine prefix, Proton, DXVK/VKD3D, x86 emulator, Turnip and graphics options. " +
+                    "Choose which container an .exe shortcut uses in the Shortcut settings. Tap the settings icon to configure a container.",
                 headerAction = {
-                    DeckHeaderIconAction(Icons.Filled.Add, "Tambah container") {
+                    DeckHeaderIconAction(Icons.Filled.Add, "Add container") {
                         selected = BionicContainers.create(ctx, "").id
                     }
                 },
@@ -70,18 +85,18 @@ fun ContainersScreen(onRunApp: (String) -> Unit = {}) {
                 list.forEach { c ->
                     val bc = BionicContainers.settings(ctx, c.id)
                     val proton = bc.wineImport.ifEmpty {
-                        if (BionicWine.toolDir(ctx)?.let { BionicWine.hasBundledWine(it) } == true) "bawaan DroidDeck" else "belum ada Proton"
+                        if (BionicWine.toolDir(ctx)?.let { BionicWine.hasBundledWine(it) } == true) "DroidDeck default" else "no Proton yet"
                     }
                     DeckRow("${c.name}\n$proton · ${bc.gfx}", null) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
-                            DeckHeaderIconAction(Icons.Filled.Settings, "Setelan container ${c.name}") { selected = c.id }
-                            DeckHeaderIconAction(Icons.Filled.PlayArrow, "Run explorer (wfm.exe) di container ${c.name}") {
+                            DeckHeaderIconAction(Icons.Filled.Settings, "Container settings: ${c.name}") { selected = c.id }
+                            if (c.id != BionicContainers.DEFAULT) {
+                                DeckHeaderIconAction(Icons.Filled.Delete, "Delete container ${c.name}") { confirmDelete = c }
+                            }
+                            DeckHeaderIconAction(Icons.Filled.PlayArrow, "Run explorer (wfm.exe) in container ${c.name}") {
                                 val sid = ExeShortcuts.prepareWfm(ctx, c.id)
                                 if (sid != null) onRunApp(sid)
-                                else Toast.makeText(ctx, "wfm.exe gagal disiapkan", Toast.LENGTH_LONG).show()
-                            }
-                            if (c.id != BionicContainers.DEFAULT) {
-                                DeckHeaderIconAction(Icons.Filled.Delete, "Hapus container ${c.name}") { confirmDelete = c }
+                                else Toast.makeText(ctx, "Failed to prepare wfm.exe", Toast.LENGTH_LONG).show()
                             }
                         }
                     }
@@ -92,12 +107,12 @@ fun ContainersScreen(onRunApp: (String) -> Unit = {}) {
     confirmDelete?.let { c ->
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
-            title = { Text("Hapus container?") },
-            text = { Text("Container \"${c.name}\" beserta prefix Wine-nya (data game di prefix) akan dihapus. Tidak bisa dibatalkan.") },
+            title = { Text("Delete container?") },
+            text = { Text("Container \"${c.name}\" and its Wine prefix (game data in the prefix) will be deleted. This cannot be undone.") },
             confirmButton = {
-                TextButton(onClick = { BionicContainers.delete(ctx, c.id); confirmDelete = null; rev++ }) { Text("Hapus") }
+                TextButton(onClick = { BionicContainers.delete(ctx, c.id); confirmDelete = null; selected = null; rev++ }) { Text("Delete") }
             },
-            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Batal") } },
+            dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } },
         )
     }
 }

@@ -140,9 +140,9 @@ object VulkanDrivers {
             val title = manifest?.optString("package").orEmpty().ifEmpty { name }
             if (aPath.isNotEmpty() && lPath.isNotEmpty()) {
                 androidId = installAndroid(ctx, safeDir(stage, aPath), title)
-                    ?: throw IllegalArgumentException("Bagian Android bundel tidak valid (meta.json + library bionic aarch64).")
+                    ?: throw IllegalArgumentException("Invalid Android part of the bundle (meta.json + bionic aarch64 library).")
                 linuxId = installLinux(ctx, safeDir(stage, lPath), title)
-                    ?: run { removeAndroid(ctx, androidId!!); throw IllegalArgumentException("Bagian Linux bundel tidak valid (libvulkan_freedreno.so glibc aarch64).") }
+                    ?: run { removeAndroid(ctx, androidId!!); throw IllegalArgumentException("Invalid Linux part of the bundle (glibc aarch64 libvulkan_freedreno.so).") }
             } else {
                 val dirs = stage.walkTopDown().filter { it.isDirectory }.filter { d ->
                     d.listFiles()?.any { it.isFile && (it.name == META || it.name.startsWith("libvulkan_freedreno")) } == true
@@ -153,7 +153,7 @@ object VulkanDrivers {
                 }
             }
             if (linuxId == null && androidId == null) {
-                throw IllegalArgumentException("Bukan driver yang dikenali. Butuh zip/tzst Turnip: Linux (glibc, libvulkan_freedreno.so) atau Android (adrenotools, meta.json + libraryName).")
+                throw IllegalArgumentException("Unrecognized driver. A Turnip zip/tzst is required: Linux (glibc, libvulkan_freedreno.so) or Android (adrenotools, meta.json + libraryName).")
             }
             Log.i(TAG, "diimpor $name: linux=$linuxId android=$androidId")
             return Result(linuxId, androidId)
@@ -182,7 +182,7 @@ object VulkanDrivers {
             var id: String? = null
             for (d in dirs) { id = installAndroid(ctx, d, title, vortekRoot(ctx)); if (id != null) break }
             Log.i(TAG, "driver Vortek diimpor $name: $id")
-            return id ?: throw IllegalArgumentException("Bukan driver Vortek yang dikenali. Butuh zip/tzst adrenotools (meta.json + libraryName, bionic aarch64).")
+            return id ?: throw IllegalArgumentException("Unrecognized Vortek driver. An adrenotools zip/tzst is required (meta.json + libraryName, bionic aarch64).")
         } finally {
             stage.deleteRecursively()
         }
@@ -263,14 +263,14 @@ object VulkanDrivers {
 
     private fun safeDir(root: File, rel: String): File {
         val d = File(root, rel.trim().trim('/')).canonicalFile
-        require(d.path.startsWith(root.canonicalPath + File.separator) && d.isDirectory) { "Path di manifest tidak valid: $rel" }
+        require(d.path.startsWith(root.canonicalPath + File.separator) && d.isDirectory) { "Invalid path in manifest: $rel" }
         return d
     }
 
     // ------------------------------------------------------------------ ekstraksi aman (anti zip-slip, batas ukuran)
 
     private fun extract(ctx: Context, uri: Uri, name: String, dest: File) {
-        val input = ctx.contentResolver.openInputStream(uri) ?: throw IOException("tidak bisa membuka $uri")
+        val input = ctx.contentResolver.openInputStream(uri) ?: throw IOException("cannot open $uri")
         extractStream(input, name.endsWith(".tzst", true) || name.endsWith(".tar.zst", true), dest)
     }
 
@@ -279,11 +279,11 @@ object VulkanDrivers {
         val root = dest.canonicalFile
         fun sink(entryName: String, copy: (java.io.OutputStream) -> Unit) {
             val out = File(root, entryName).canonicalFile
-            if (!out.path.startsWith(root.path + File.separator)) throw IllegalArgumentException("Entri di luar folder tujuan: $entryName")
+            if (!out.path.startsWith(root.path + File.separator)) throw IllegalArgumentException("Entry outside the target folder: $entryName")
             out.parentFile?.mkdirs()
             out.outputStream().use(copy)
         }
-        fun guard(n: Long) { total += n; if (total > MAX_BYTES) throw IllegalArgumentException("Arsip terlalu besar (>${MAX_BYTES shr 20} MB)") }
+        fun guard(n: Long) { total += n; if (total > MAX_BYTES) throw IllegalArgumentException("Archive is too large (>${MAX_BYTES shr 20} MB)") }
         input.use { raw ->
             if (tar) {
                 TarArchiveInputStream(ZstdCompressorInputStream(BufferedInputStream(raw, 1 shl 16))).use { t ->
@@ -331,7 +331,7 @@ object VulkanDrivers {
                     .apply { if (bundledSha != null) put("bundledSha256", bundledSha) }.toString(2),
             )
             val target = File(root, id)
-            if (!tmp.renameTo(target)) throw IOException("tidak bisa memindahkan ke $target")
+            if (!tmp.renameTo(target)) throw IOException("cannot move to $target")
             // proses guest berjalan sebagai uid yang sama, tapi tetap buat dapat dibaca/dieksekusi
             target.setExecutable(true, false); target.setReadable(true, false)
             File(target, LIB).apply { setReadable(true, false); setExecutable(true, false) }
@@ -359,7 +359,7 @@ object VulkanDrivers {
         return try {
             dir.listFiles()?.filter { it.isFile }?.forEach { it.copyTo(File(tmp, it.name), overwrite = true) }
             val target = File(root, id)
-            if (!tmp.renameTo(target)) throw IOException("tidak bisa memindahkan ke $target")
+            if (!tmp.renameTo(target)) throw IOException("cannot move to $target")
             File(target, libName).apply { setReadable(true, false); setExecutable(true, false) }
             id
         } finally {

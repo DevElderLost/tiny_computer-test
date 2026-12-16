@@ -36,6 +36,13 @@ class BionicSettings(val id: String) {
     var dxvkImport by str("bionicDxvkImport", "dxvk")
     var vkd3dImport by str("bionicVkd3dImport", "vkd3d")
     var cross86Import by str("bionicCross86Import", "cross86")
+    var boxImport by str("bionicBoxImport", "box")
+    /** "0,1,2"; empty = all cores. */
+    var cpuList by str("bionicCpuList", "cpuList")
+    /** normal | essential | aggressive */
+    var startup by str("bionicStartup", "startup", "normal")
+    /** Comma-separated ids of native Windows components. */
+    var winComponents by str("bionicWinComponents", "winComponents")
     var fexPreset by str("bionicFexPreset", "fexPreset")
     var fexCustom by str("bionicFexCustom", "fexCustom")
     /** Id Turnip Android; kosong = ikut pilihan shortcut/global. */

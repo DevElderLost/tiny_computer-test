@@ -98,10 +98,10 @@ class VortekRenderer private constructor(private val options: Options) {
                     vlog("createVkContext fd=${pfd.fd} driver=${options.libvulkanPath ?: "sistem"}")
                     contextPtr = createVkContext(pfd.fd, options)
                     vlog("createVkContext -> $contextPtr")
-                    if (contextPtr <= 0L) { vlog("createVkContext gagal (ring buffer/ashmem/send_fds)"); return }
+                    if (contextPtr <= 0L) { vlog("createVkContext failed (ring buffer/ashmem/send_fds)"); return }
                 } else if (code > Short.MAX_VALUE && (code shr 16) == REQUEST_CODE_SEND_EXTRA_DATA) {
                     if (contextPtr == 0L || !handleExtraDataRequest(contextPtr, code and 0xffff, length)) {
-                        vlog("handleExtraDataRequest gagal code=${code and 0xffff} length=$length"); return
+                        vlog("handleExtraDataRequest failed code=${code and 0xffff} length=$length"); return
                     }
                 }
             }
@@ -246,10 +246,10 @@ class VortekRenderer private constructor(private val options: Options) {
                 val r = VortekRenderer(opts)
                 r.start(ctx.applicationContext, socketFile())
                 instance = r; startedDriver = driver
-                vlog("Vortek siap di ${socketFile()} (driver host: ${opts.libvulkanPath ?: "libvulkan sistem"})")
+                vlog("Vortek ready at ${socketFile()} (host driver: ${opts.libvulkanPath ?: "libvulkan sistem"})")
                 true
             } catch (t: Throwable) {
-                vlog("Vortek gagal start: ${t.javaClass.simpleName}: ${t.message}")
+                vlog("Vortek failed to start: ${t.javaClass.simpleName}: ${t.message}")
                 Log.e(TAG, "Vortek gagal start", t)
                 false
             }

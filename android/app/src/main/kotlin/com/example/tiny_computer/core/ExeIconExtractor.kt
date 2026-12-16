@@ -57,12 +57,12 @@ object ExeIconExtractor {
         val size: Long = ch.size()
 
         fun bytes(pos: Long, len: Int): ByteBuffer {
-            require(pos >= 0 && len >= 0 && pos + len <= size) { "di luar berkas" }
+            require(pos >= 0 && len >= 0 && pos + len <= size) { "outside the file" }
             val b = ByteBuffer.allocate(len).order(ByteOrder.LITTLE_ENDIAN)
             var p = pos
             while (b.hasRemaining()) {
                 val n = ch.read(b, p)
-                require(n > 0) { "berkas terpotong" }
+                require(n > 0) { "file is truncated" }
                 p += n
             }
             b.flip()

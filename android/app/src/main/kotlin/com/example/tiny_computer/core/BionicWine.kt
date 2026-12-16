@@ -95,18 +95,18 @@ object BionicWine {
         val staging = File(root, ".staging")
         try {
             staging.deleteTreeSafe(); staging.mkdirs()
-            progress("Mengekstrak core dari APK")
+            progress("Extracting core from the APK")
             val n = try {
                 ctx.assets.open(CORE_ASSET).use { extractCore(it, staging, progress) }
             } catch (e: java.io.FileNotFoundException) {
-                throw IOException("APK ini tidak membawa core bionic ($CORE_ASSET). Bangun ulang lewat CI dengan langkah core.")
+                throw IOException("This APK has no bionic core ($CORE_ASSET). Rebuild it through CI with the core step.")
             }
             val top = staging.listFiles()?.singleOrNull { it.isDirectory && File(it, CORE_MARK).isFile }
-                ?: throw IOException("Isi core tidak dikenali (tidak ada $CORE_MARK; $n berkas)")
+                ?: throw IOException("Core contents not recognized ($CORE_MARK missing; $n files)")
             // jaring pengaman: bagian yang dipilih per container tidak boleh ikut
             CORE_EXCLUDE.forEach { File(top, it).deleteTreeSafe() }
             root.listFiles()?.filter { it.isDirectory && it.name.startsWith("DroidDeck-Bionic") }?.forEach { it.deleteTreeSafe() }
-            if (!top.renameTo(File(root, top.name))) throw IOException("Gagal memindahkan core ke ${root.path}")
+            if (!top.renameTo(File(root, top.name))) throw IOException("Failed to move core to ${root.path}")
             File(root, top.name).setLastModified(System.currentTimeMillis())
             Log.i(TAG, "core terpasang ${top.name} ($n berkas)")
             return top.name
@@ -126,7 +126,7 @@ object BionicWine {
             while (e != null) {
                 val out = File(dest, e.name).let { File(it.parentFile?.canonicalFile ?: dest, it.name) }
                 if (!(out.path + File.separator).startsWith(base) && out.path != base.trimEnd(File.separatorChar))
-                    throw IOException("Entri tar di luar folder tujuan: ${e.name}")
+                    throw IOException("Tar entry outside the target folder: ${e.name}")
                 when {
                     e.isDirectory -> out.mkdirs()
                     e.isSymbolicLink -> {
@@ -148,7 +148,7 @@ object BionicWine {
                     }
                 }
                 count++
-                if (count % 500 == 0) progress("Mengekstrak core dari APK: $count berkas")
+                if (count % 500 == 0) progress("Extracting core from the APK: $count files")
                 e = tar.nextTarEntry
             }
         }
@@ -401,7 +401,9 @@ object BionicWine {
             env += "TINY_BIONIC_EMU_AMD64" to amd64
             env += "TINY_BIONIC_EMU_X86" to x86
         } else {
-            env += "TINY_BIONIC_EMULATOR" to "fex"
+            val box = BionicImport.layerDir(ctx, BionicImport.BOX, bc)
+            if (box != null) env += "TINY_BIONIC_X86EMU_DIR" to box.absolutePath
+            env += "TINY_BIONIC_EMULATOR" to if (box != null) "box" else "fex"
             runCatching { BionicImport.applyFex(ctx, tool, wineDir, bc) }
                 .onFailure { Log.w(TAG, "FEX impor", it) }
         }
@@ -410,6 +412,14 @@ object BionicWine {
             ?.let { env += "TINY_BIONIC_VKLAYER" to it.absolutePath }
         env += "TINY_BIONIC_RUNTIME" to TinyEnv.runtimeDir().absolutePath
         env += "TINY_BIONIC_EXE" to exe
+        if (bc.cpuList.isNotEmpty()) {
+            val cores = bc.cpuList.split(',').mapNotNull { it.toIntOrNull() }
+            env += "TINY_BIONIC_CPU_MASK" to Integer.toHexString(cores.fold(0) { m, c -> m or (1 shl c) })
+            env += "WINE_CPU_TOPOLOGY" to "${cores.size}:${bc.cpuList}"
+        }
+        env += "TINY_BIONIC_STARTUP" to bc.startup
+        runCatching { WinComponents.prepare(ctx, bc) }.onFailure { Log.w(TAG, "wincomponents", it) }.getOrNull()
+            ?.let { env += "TINY_BIONIC_WINCOMP_DIR" to it.absolutePath }
         if (desktop.isNotEmpty()) env += "TINY_BIONIC_DESKTOP" to desktop
         if (prepareStatus == null) logPath()?.let { env += "TINY_BIONIC_LOG" to it }
         else {
@@ -478,7 +488,7 @@ object BionicWine {
     fun preparePrefix(ctx: Context, appId: String): Boolean {
         val status = File(ctx.cacheDir, "bionic-prepare.status").apply { delete() }
         val script = hostScript(ctx, appId, false, status) ?: return true
-        TaskProgress.begin("Menyiapkan prefix Wine", delayMs = 400)
+        TaskProgress.begin("Preparing Wine prefix", delayMs = 400)
         try {
             val p = ProcessBuilder("/system/bin/sh", "-c", script).redirectErrorStream(true).start()
             // keluaran skrip dibuang (log ada di berkas log skrip); dibaca terus supaya pipa tidak penuh

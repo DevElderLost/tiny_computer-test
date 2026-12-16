@@ -50,7 +50,7 @@ object Launcher {
     @Volatile private var started = false
 
     /**
-     * True bila desktop yang sedang berjalan (atau baru dinyalakan lewat [launchGuiBackend]) memakai X++ native X server
+     * True bila desktop yang sedang berjalan (atau baru started lewat [launchGuiBackend]) memakai X++ native X server
      * ([Cfg.desktopXpp] saat Open desktop ditekan). Hanya berarti selama [guiStarted]; mengubah pengaturan Display server
      * saat desktop menyala baru berlaku pada desktop berikutnya.
      */
@@ -63,7 +63,7 @@ object Launcher {
     val xppDesktopActive: Boolean get() = guiStarted && desktopIsXpp
 
     /**
-     * True bila sesi aplikasi Shortcut yang berdiri sendiri (tanpa desktop) dinyalakan di atas X++ native X server, bukan
+     * True bila sesi aplikasi Shortcut yang berdiri sendiri (tanpa desktop) started di atas X++ native X server, bukan
      * Xwayland. Ditetapkan saat sesi dibuat ([launchAppLocked]) dan dikembalikan ke false oleh [stopAppSession].
      */
     @Volatile var appSessionXpp = false
@@ -169,7 +169,7 @@ object Launcher {
     @Volatile private var containerLog: LaunchLog.Session? = null
     @Volatile private var appSessionLog: LaunchLog.Session? = null
 
-    /** Layanan sisi Android (getifaddrs bridge, virgl) yang dinyalakan sekali per proses aplikasi. */
+    /** Layanan sisi Android (getifaddrs bridge, virgl) yang started sekali per proses aplikasi. */
     private val services = HashMap<String, Process>()
     private val spawnLock = Any()
 
@@ -296,7 +296,7 @@ object Launcher {
     }
 
     /**
-     * Menunggu PID-PID itu benar-benar hilang. Penting sebelum Xwayland baru dinyalakan: Xwayland lama
+     * Menunggu PID-PID itu benar-benar hilang. Penting sebelum Xwayland baru started: Xwayland lama
      * yang masih sekarat menghapus soket `/tmp/.X11-unix/X4` milik Xwayland baru.
      */
     private fun waitGone(targets: Collection<Int>, timeoutMs: Long) {
@@ -607,7 +607,7 @@ TMPDIR=${'$'}DATA_DIR/pulseaudio_tmp HOME=${'$'}DATA_DIR/pulseaudio_tmp XDG_CONF
         val direct = directAudioActive()
         installGuestAudio(direct)
         if (direct) {
-            // pulseaudio tetap dinyalakan: mixer desktop dan aplikasi pulse-only memakainya (keluaran lewat jembatan)
+            // pulseaudio tetap started: mixer desktop dan aplikasi pulse-only memakainya (keluaran lewat jembatan)
             if (audioProcess?.isAlive != true) setupAudio()
             if (!TinyAudio.start()) Log.w("Launcher", "server audio native gagal start; suara tidak keluar")
             return
@@ -1131,14 +1131,14 @@ fi
         desktopIsXpp = Cfg.desktopXpp
         desktopIsTx = Cfg.desktopTermux
         if (desktopIsTx) {
-            // Server X Termux:X11 dinyalakan di thread latar (menunggu service ":x11" tanpa memblokir UI); perintah desktop
+            // Server X Termux:X11 started di thread latar (menunggu service ":x11" tanpa memblokir UI); perintah desktop
             // ditulis setelah soket X4 siap. guiStarted langsung true supaya layar tidak memulai peluncuran kedua.
             val (w, h) = displaySize(ctx)
             guiStarted = true
             Thread({
                 if (!TermuxX11.ensureStarted(ctx, w, h)) {
                     val reason = TermuxX11.lastError ?: "unknown error"
-                    LaunchLog.write(containerLog, "desktop", "Termux:X11 gagal dinyalakan: $reason")
+                    LaunchLog.write(containerLog, "desktop", "Termux:X11 gagal started: $reason")
                     desktopIsTx = false
                     guiStarted = false
                     mainHandler.post {
@@ -1146,8 +1146,8 @@ fi
                     }
                     return@Thread
                 }
-                LaunchLog.write(containerLog, "desktop", "Open desktop: Termux:X11 X server + Xsession dinyalakan" +
-                    if (replace) " (menggantikan sesi aplikasi Shortcut)" else "")
+                LaunchLog.write(containerLog, "desktop", "Open desktop: Termux:X11 X server + Xsession started" +
+                    if (replace) " (replaces the Shortcut app session)" else "")
                 Cfg.desktopOpenedOnce = true
                 WsiWayland.install()
                 term.writeLine(guiCommand(ctx, replace))
@@ -1159,7 +1159,7 @@ fi
             val (w, h) = displaySize(ctx)
             if (!XppHost.ensureStarted(ctx, w, h)) {
                 val reason = XppHost.lastError ?: "unknown error"
-                LaunchLog.write(containerLog, "desktop", "X++ gagal dinyalakan: $reason")
+                LaunchLog.write(containerLog, "desktop", "X++ gagal started: $reason")
                 desktopIsXpp = false
                 mainHandler.post {
                     android.widget.Toast.makeText(ctx.applicationContext, "X++ failed to start: $reason", android.widget.Toast.LENGTH_LONG).show()
@@ -1170,8 +1170,8 @@ fi
         guiStarted = true
         LaunchLog.write(
             containerLog, "desktop",
-            (if (desktopIsXpp) "Open desktop: X++ native X server + Xsession dinyalakan" else "Open desktop: Xwayland + Xsession dinyalakan") +
-                if (replace) " (menggantikan sesi aplikasi Shortcut)" else "",
+            (if (desktopIsXpp) "Open desktop: X++ native X server + Xsession started" else "Open desktop: Xwayland + Xsession started") +
+                if (replace) " (replaces the Shortcut app session)" else "",
         )
         // syarat ikon muncul di menu Shortcut: desktop pernah dibuka sekali
         Cfg.desktopOpenedOnce = true
@@ -1242,7 +1242,7 @@ fi
 
     /**
      * Menjalankan [script] (isi skrip `sh` guest) di proot TERPISAH tanpa terminal, seperti aplikasi Shortcut. proot-nya
-     * tanpa `--kill-on-exit`, jadi proses latar yang dinyalakan skrip (mis. klien mikrofon `socat`/`pacat`) tetap hidup
+     * tanpa `--kill-on-exit`, jadi proses latar yang started skrip (mis. klien mikrofon `socat`/`pacat`) tetap hidup
      * sampai [stopGuestJob]. Dipakai mikrofon saat sesi berasal dari Shortcut: terminal kontainer tidak berjalan di
      * dalam proot, sehingga perintah yang ditulis ke sana tidak pernah dijalankan di guest.
      */
@@ -1533,26 +1533,26 @@ fi
                 LaunchLog.write(sLog, "session", "sesi aplikasi Shortcut dimulai (X++ $backendName ${size.first}x${size.second}), dipicu oleh $appId")
                 if (!XppHost.ensureStarted(ctx, size.first, size.second, backend, present, fps, buffers, compMem, displayXPlus)) {
                     val reason = XppHost.lastError ?: "unknown error"
-                    LaunchLog.write(sLog, "session", "X++ gagal dinyalakan: $reason")
+                    LaunchLog.write(sLog, "session", "X++ gagal started: $reason")
                     appSessionXpp = false
                     mainHandler.post {
                         android.widget.Toast.makeText(ctx.applicationContext, "X++ failed to start: $reason", android.widget.Toast.LENGTH_LONG).show()
                     }
                     // ditangani launchApp: fase kembali IDLE dan layar aplikasi ditutup
-                    error("X++ gagal dinyalakan: $reason")
+                    error("X++ failed to start: $reason")
                 }
                 appSessionXpp = true
             } else {
                 appSessionXpp = false
                 LaunchLog.write(sLog, "session", if (noX) "sesi aplikasi Shortcut dimulai tanpa Xwayland (Wine bionic Wayland langsung), dipicu oleh $appId"
-                    else "sesi aplikasi Shortcut dimulai (Xwayland ${size.first}x${size.second}), dipicu oleh $appId")
+                    else "Shortcut app session started (Xwayland ${size.first}x${size.second}), triggered by $appId")
             }
             appSessionDesktop = deskMode
             // sesi yang dimulai aplikasi Wine (.exe) mulai tanpa window manager (layar penuh); aplikasi Linux menyalakannya lagi.
             // Desktop XFCE lengkap selalu memakai window manager-nya sendiri.
             val withWm = deskMode || !ShortcutRunner.isWineApp(appId)
             if (!withWm) LaunchLog.write(sLog, "session", "window manager dijeda (sesi dimulai aplikasi Wine, layar penuh)")
-            if (deskMode) LaunchLog.write(sLog, "session", "desktop XFCE lengkap dinyalakan; hanya $appId yang dijalankan di dalamnya")
+            if (deskMode) LaunchLog.write(sLog, "session", "desktop XFCE lengkap started; hanya $appId yang dijalankan di dalamnya")
             val session = spawnDetached(appProotScript(ctx, ShortcutRunner.prepareSession(ctx, size, withWm, xpp, deskMode, wayland, comp, qtGpu, noX), killOnExit = true, log = sLog), "TinyAppSession")
             appSession = session
             // Xwayland mati sendiri (crash): aplikasinya ikut putus, tutup sesi dan kembali ke Shortcut
@@ -1582,7 +1582,7 @@ fi
             waitGone(gone, 2000)
         }
         // aplikasi ikut berkas log sesi tempatnya berjalan: shell kontainer bila desktop menyala, kalau tidak sesi Shortcut
-        // (saklar baru dinyalakan saat sesi Shortcut sudah berjalan: aplikasi ini membuka berkas log baru sendiri)
+        // (saklar baru started saat sesi Shortcut sudah berjalan: aplikasi ini membuka berkas log baru sendiri)
         val appLog = if (guiStarted) containerLog else (appSessionLog ?: LaunchLog.begin("shortcut")?.also { appSessionLog = it })
         LaunchLog.write(appLog, "launch", LaunchLog.describe(appId))
         // Wine bionic: program .exe jalan langsung di Android (tanpa proot); X/Wayland tetap dari sesi kontainer di atas

@@ -107,7 +107,7 @@ object ZinkDri3 {
         val stage = File(ctx.cacheDir, "zink3-${System.nanoTime()}")
         try {
             stage.mkdirs()
-            val input = ctx.contentResolver.openInputStream(uri) ?: throw IOException("tidak bisa membuka $uri")
+            val input = ctx.contentResolver.openInputStream(uri) ?: throw IOException("cannot open $uri")
             VulkanDrivers.extractStream(input, name.endsWith(".tzst", true) || name.endsWith(".tar.zst", true), stage)
             return install(ctx, stage, name.removeSuffix(".zip").removeSuffix(".tzst").removeSuffix(".tar.zst"))
         } finally {
@@ -152,18 +152,18 @@ object ZinkDri3 {
         val files = stage.walkTopDown().filter { it.isFile }.toList()
         // Berkas asli boleh bernama libGLX_mesa.so.0 atau libGLX_mesa.so.0.0.0 (symlink tidak selalu ikut terekstrak).
         fun find(vararg names: String): File? = names.firstNotNullOfOrNull { n -> files.firstOrNull { it.name == n } }
-        val glx = find(LIB_GLX, "libGLX_mesa.so.0.0.0") ?: throw IllegalArgumentException("Tidak ada $LIB_GLX di dalam paket.")
-        val egl = find(LIB_EGL, "libEGL_mesa.so.0.0.0") ?: throw IllegalArgumentException("Tidak ada $LIB_EGL di dalam paket.")
+        val glx = find(LIB_GLX, "libGLX_mesa.so.0.0.0") ?: throw IllegalArgumentException("No $LIB_GLX in the package.")
+        val egl = find(LIB_EGL, "libEGL_mesa.so.0.0.0") ?: throw IllegalArgumentException("No $LIB_EGL in the package.")
         val gallium = files.firstOrNull { it.name.startsWith("libgallium") && it.name.endsWith(".so") }
-            ?: throw IllegalArgumentException("Tidak ada libgallium-*.so di dalam paket (butuh Mesa 25.1 atau lebih baru).")
+            ?: throw IllegalArgumentException("No libgallium-*.so in the package (Mesa 25.1 or newer is required).")
         for (f in listOf(glx, egl, gallium)) {
-            if (!VulkanDrivers.isAarch64Elf(f)) throw IllegalArgumentException("${f.name} bukan ELF aarch64.")
+            if (!VulkanDrivers.isAarch64Elf(f)) throw IllegalArgumentException("${f.name} is not an aarch64 ELF.")
             // bionic menaut "libc.so"; glibc menaut "libc.so.6" (sama seperti pembeda driver Linux vs Android di VulkanDrivers)
             if (!VulkanDrivers.containsAscii(f, "libc.so.6"))
-                throw IllegalArgumentException("${f.name} bukan build glibc; kontainer tidak bisa memuatnya.")
+                throw IllegalArgumentException("${f.name} is not a glibc build; the container cannot load it.")
         }
         if (!VulkanDrivers.containsAscii(gallium, "zink"))
-            throw IllegalArgumentException("libgallium ini tidak berisi driver Zink.")
+            throw IllegalArgumentException("This libgallium does not contain the Zink driver.")
 
         val zipMeta = files.firstOrNull { it.name == META }?.let { runCatching { JSONObject(it.readText()) }.getOrNull() }
         val name = zipMeta?.optString("name", "").orEmpty().ifEmpty { displayName }
@@ -185,7 +185,7 @@ object ZinkDri3 {
                     .apply { if (bundledSha != null) put("bundledSha256", bundledSha) }.toString(2),
             )
             val target = File(root, id)
-            if (!tmp.renameTo(target)) throw IOException("tidak bisa memindahkan ke $target")
+            if (!tmp.renameTo(target)) throw IOException("cannot move to $target")
             // proses guest berjalan sebagai uid yang sama, tapi tetap buat dapat dibaca/dieksekusi
             target.setExecutable(true, false); target.setReadable(true, false)
             target.listFiles()?.forEach { it.setReadable(true, false); it.setExecutable(true, false) }

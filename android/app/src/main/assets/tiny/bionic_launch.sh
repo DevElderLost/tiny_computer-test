@@ -87,12 +87,16 @@ if [ "${TINY_BIONIC_EMULATOR:-fex}" = cross86 ] && [ -n "${TINY_BIONIC_EMU_AMD64
    && [ -d "${TINY_BIONIC_X86EMU_DIR:-/nonexistent}" ]; then
   EMUL=cross86
 fi
+if [ "${TINY_BIONIC_EMULATOR:-}" = box ] && [ -f "${TINY_BIONIC_X86EMU_DIR:-/nonexistent}/aarch64-windows/wowbox64.dll" ]; then
+  EMUL=box
+fi
 if [ "$EMUL" = cross86 ]; then
   # Cross86 aktif: FEX tidak dimuat sama sekali (registry Wow64 dan HODLL menunjuk Cross86; tanpa env FEX_*)
   export HODLL=$TINY_BIONIC_EMU_X86
   echo "emulator x86: Cross86 ($TINY_BIONIC_X86EMU_DIR); FEX tidak dipakai"
 else
   export HODLL=${TINY_BIONIC_HODLL:-libwow64fex.dll}
+  [ "$EMUL" != box ] || export HODLL=wowbox64.dll
   # Log FEX ke stderr (ikut ke log ini) bila build FEX mendukung
   export FEX_SILENTLOG=${FEX_SILENTLOG:-0} FEX_OUTPUTLOG=${FEX_OUTPUTLOG:-stderr}
   # FEX: bawaan DroidDeck-Proton; FEX_* dari lingkungan shortcut menang
@@ -490,12 +494,16 @@ apply_emulator() {
   if [ "$EMUL" = cross86 ]; then
     want="cross86|$TINY_BIONIC_X86EMU_DIR|$TINY_BIONIC_EMU_AMD64|$TINY_BIONIC_EMU_X86"
     EA=$TINY_BIONIC_EMU_AMD64 EX=$TINY_BIONIC_EMU_X86
+  elif [ "$EMUL" = box ]; then
+    want="box|$TINY_BIONIC_X86EMU_DIR"
+    EA=libarm64ecfex.dll EX=wowbox64.dll
   else
     want=fex
     EA=libarm64ecfex.dll EX=libwow64fex.dll
   fi
   if [ "$(cat "$COMPAT/.tiny-emu" 2>/dev/null)" = "$want" ]; then
-    if [ "$EMUL" != cross86 ]; then ensure_fex; return 0; fi
+    if [ "$EMUL" = fex ]; then ensure_fex; return 0; fi
+    if [ "$EMUL" = box ]; then ensure_fex; ln -sf "$TINY_BIONIC_X86EMU_DIR/aarch64-windows/wowbox64.dll" "$W/system32/wowbox64.dll"; return 0; fi
     # Cross86: penanda cocok saja belum cukup; registry dan alias harus ada (penanda bisa tertulis walau regedit gagal)
     if reg_has "$EA" "$EX" && [ -e "$W/system32/libarm64ecfex.dll" ] && [ -e "$W/system32/libwow64fex.dll" ]; then return 0; fi
     echo "emulator x86: penanda Cross86 cocok tetapi registry/alias belum lengkap; dipasang ulang"
@@ -507,6 +515,11 @@ apply_emulator() {
     alias_emu "$W/system32/libarm64ecfex.dll" "$TINY_BIONIC_X86EMU_DIR/aarch64-windows/$EA"
     alias_emu "$W/system32/libwow64fex.dll" "$TINY_BIONIC_X86EMU_DIR/aarch64-windows/$EX"
     echo "alias FEX -> Cross86: libarm64ecfex.dll=$EA libwow64fex.dll=$EX"
+  elif [ "$EMUL" = box ]; then
+    echo "x86 emulator: Box (32-bit), FEX (64-bit)"
+    restore_fex
+    ensure_fex
+    ln -sf "$TINY_BIONIC_X86EMU_DIR/aarch64-windows/wowbox64.dll" "$W/system32/wowbox64.dll"
   else
     echo "emulator x86: kembali ke FEX (tautan Cross86 dilepas)"
     for f in "$W"/system32/cross86-* "$W"/syswow64/cross86-*; do [ -L "$f" ] && rm -f "$f"; done
@@ -526,11 +539,56 @@ apply_emulator() {
   fi
   echo "$want" > "$COMPAT/.tiny-emu"
 }
+# Startup selection: edit service Start values in system.reg while wineserver is not running
+apply_startup() {
+  R=$COMPAT/pfx/system.reg
+  [ -f "$R" ] || return 0
+  awk -v mode="${TINY_BIONIC_STARTUP:-normal}" '
+    BEGIN {
+      n = split("BITS:3 Eventlog:2 FontCache:3 FontCache3.0.0.0:3 HTTP:3 LanmanServer:3 MountMgr:2 MSIServer:3 NDIS:2 nsiproxy:3 PlugPlay:2 RpcSs:3 scardsvr:3 Schedule:3 SharedGpuResources:2 Spooler:3 StiSvc:3 TermService:3 TrkWks:3 W32Time:3 winebus:2 winehid:2 Winmgmt:3 wuauserv:3", a, " ")
+      for (i = 1; i <= n; i++) { split(a[i], b, ":"); k = tolower(b[1]); v = b[2]
+        keep = (k == "winebus" || k == "winehid" || k == "mountmgr" || k == "plugplay")
+        if (mode == "essential" && !keep && k != "rpcss" && k != "nsiproxy" && k != "sharedgpuresources") v = 4
+        if (mode == "aggressive" && !keep) v = 4
+        want[k] = v }
+    }
+    /^\[/ { svc = ""; l = tolower($0)
+      if (l ~ /^\[system\\\\(currentcontrolset|controlset00[12])\\\\services\\\\[^\\]+\]/) { sub(/\].*/, "", l); sub(/.*\\/, "", l); svc = l } }
+    svc in want && /^"Start"=dword:/ { printf "\"Start\"=dword:%08x\n", want[svc]; next }
+    { print }' "$R" > "$R.tiny" && mv "$R.tiny" "$R"
+}
+# Native Windows components: copy the enabled DLLs, restore builtins for disabled ones
+apply_wincomponents() {
+  D=${TINY_BIONIC_WINCOMP_DIR:-}
+  [ -n "$D" ] || return 0
+  W=$COMPAT/pfx/drive_c/windows
+  M=$COMPAT/.tiny-wincomp
+  if [ -f "$M" ]; then
+    while IFS= read -r f; do
+      rm -f "$W/$f"
+      case $f in system32/*) a=aarch64-windows ;; *) a=i386-windows ;; esac
+      [ ! -f "$WLIB/wine/$a/${f#*/}" ] || ln -s "$WLIB/wine/$a/${f#*/}" "$W/$f"
+    done < "$M"
+    rm -f "$M"
+  fi
+  for d in system32 syswow64; do
+    for src in "$D/$d"/*; do
+      [ -f "$src" ] || continue
+      rm -f "$W/$d/${src##*/}"
+      cp "$src" "$W/$d/${src##*/}" && echo "$d/${src##*/}" >> "$M"
+    done
+  done
+  o=$(cat "$D/overrides" 2>/dev/null)
+  [ -z "$o" ] || export WINEDLLOVERRIDES="$WINEDLLOVERRIDES;$o=n,b"
+}
+[ -z "${TINY_BIONIC_CPU_MASK:-}" ] || taskset -p "$TINY_BIONIC_CPU_MASK" $$ || echo "CPU affinity could not be set"
 echo "$(date +%H:%M:%S) menyiapkan prefix"
 step 5 "Memeriksa prefix"
 prepare_prefix
 step 90 "Memasang emulator x86"
 apply_emulator
+apply_wincomponents
+apply_startup
 echo "$(date +%H:%M:%S) prefix siap dipakai"
 # Hanya persiapan (dipanggil aplikasi sebelum layar dibuka): berhenti di sini, program tidak dijalankan
 if [ -n "${TINY_BIONIC_PREPARE_ONLY:-}" ]; then step 100 "Selesai"; exit 0; fi

@@ -52,7 +52,7 @@ object LaunchLog {
                         "Tiny Computer launch log\n" +
                             "========================\n" +
                             "Started   ${SimpleDateFormat("yyyy-MM-dd HH:mm:ss", Locale.US).format(now)}\n" +
-                            "Session   $kind (satu berkas per sesi proot)\n" +
+                            "Session   $kind (one file per proot session)\n" +
                             "Log       ${f.absolutePath}\n\n" +
                             "Time          Area      Event\n" +
                             "------------  --------  -----------------------------------------------------\n",

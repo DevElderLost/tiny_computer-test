@@ -74,14 +74,14 @@ object TermuxX11 {
 
     /** Dipanggil dari thread latar (bukan thread utama): menunggu service dan koneksi X. */
     fun ensureStarted(ctx: Context, w: Int, h: Int): Boolean {
-        check(Looper.myLooper() !== Looper.getMainLooper()) { "ensureStarted tidak boleh di thread utama" }
+        check(Looper.myLooper() !== Looper.getMainLooper()) { "ensureStarted must not run on the main thread" }
         synchronized(lock) {
             lastError = null
-            if (!available(ctx)) return fail("libXlorie.so tidak ada di APK ini (build CI tanpa job termux_x11)")
+            if (!available(ctx)) return fail("libXlorie.so is not in this APK (CI build without the termux_x11 job)")
             if (isRunning && size == w to h) return true
             stopLocked()
             val xkb = File(TinyEnv.containerDir(), "usr/share/X11/xkb")
-            if (!xkb.isDirectory) return fail("data XKB tidak ditemukan di rootfs: ${xkb.path}")
+            if (!xkb.isDirectory) return fail("XKB data not found in rootfs: ${xkb.path}")
             val tmp = TinyEnv.runtimeDir().apply { mkdirs() }
             // sisa soket/lock dari server sebelumnya
             runCatching { socketFile().delete() }
@@ -103,11 +103,11 @@ object TermuxX11 {
                 .putExtra(TermuxX11Service.EXTRA_XKB, xkb.absolutePath)
                 .putExtra(TermuxX11Service.EXTRA_DISPLAY, ":$DISPLAY_NUM")
             if (!ctx.applicationContext.bindService(intent, conn, Context.BIND_AUTO_CREATE or Context.BIND_IMPORTANT))
-                return fail("bindService gagal")
+                return fail("bindService failed")
             connection = conn
             if (!latch.await(15, TimeUnit.SECONDS) || binder == null) {
                 stopLocked()
-                return fail("server X tidak menjawab (lihat logcat TermuxX11Service)")
+                return fail("X server is not responding (see logcat TermuxX11Service)")
             }
             service = ICmdEntryInterface.Stub.asInterface(binder)
 
@@ -115,7 +115,7 @@ object TermuxX11 {
             val sock = socketFile()
             var waited = 0
             while (!sock.exists() && waited < 100) { Thread.sleep(100); waited++ }
-            if (!sock.exists()) { stopLocked(); return fail("soket X ${sock.path} tidak muncul") }
+            if (!sock.exists()) { stopLocked(); return fail("X socket ${sock.path} did not appear") }
 
             // klien Lorie harus dibuat dan dihubungkan di thread utama (ALooper thread itu dipakai native)
             val done = CountDownLatch(1)

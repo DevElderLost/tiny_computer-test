@@ -25,7 +25,7 @@ object BionicFex {
     )
 
     val CHOICES = listOf(
-        "" to "Bawaan DroidDeck",
+        "" to "DroidDeck default",
         "stability" to "Stabil",
         "compat" to "Kompatibel",
         "performance" to "Cepat",

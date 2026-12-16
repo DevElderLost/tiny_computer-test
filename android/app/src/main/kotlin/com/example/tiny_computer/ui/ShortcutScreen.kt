@@ -816,7 +816,7 @@ private fun AppSettingsDialog(app: DesktopApps.App, onRemoved: () -> Unit, onSho
                                     }
 
                                     // ---- Container Wine bionic (Proton + prefix) untuk program .exe
-                                    DeckGroup("Container Wine bionic", help = "Berlaku untuk shortcut .exe yang jalan lewat Wine bionic. Kelola container di tab Containers.") {
+                                    DeckGroup("Container Wine bionic", help = "Applies to .exe shortcuts running through bionic Wine. Manage containers in the Containers tab.") {
                                         val containers = remember { BionicContainers.list(ctx) }
                                         DeckChoiceRow(
                                             "Container", null,

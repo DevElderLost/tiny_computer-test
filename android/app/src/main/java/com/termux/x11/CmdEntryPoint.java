@@ -17,7 +17,7 @@ public class CmdEntryPoint extends ICmdEntryInterface.Stub {
 
     public CmdEntryPoint(String[] args) {
         if (!start(args))
-            throw new IllegalStateException("libXlorie start() gagal");
+            throw new IllegalStateException("libXlorie start() failed");
     }
 
     // Dipanggil dari native. Tanpa aplikasi Termux:X11 tidak ada penerima broadcast, jadi tidak melakukan apa-apa.

@@ -126,7 +126,7 @@ class GladioRenderer private constructor() {
             val dest = File(TinyEnv.containerDir(), "usr/lib/gladio/libGL.so.1")
             if (dest.isFile && dest.length() == bytes.size.toLong() && dest.readBytes().contentEquals(bytes)) return
             dest.parentFile?.mkdirs(); dest.writeBytes(bytes); dest.setReadable(true, false)
-            VortekRenderer.vlog("gladio: libGL guest dipasang, path soket X diganti ke $TINY_X11_PATH (${count[0]}x)")
+            VortekRenderer.vlog("gladio: guest libGL installed, X socket path changed to $TINY_X11_PATH (${count[0]}x)")
             if (count[0] == 0) Log.w(TAG, "path soket Winlator tidak ditemukan di libGL Gladio; biner mungkin berbeda")
         }
 
@@ -138,10 +138,10 @@ class GladioRenderer private constructor() {
                 val r = GladioRenderer()
                 NativeX11.nativeSetGladioHandler(r)
                 instance = r
-                VortekRenderer.vlog("Gladio siap (libGL guest di $GUEST_LIB_DIR)")
+                VortekRenderer.vlog("Gladio ready (guest libGL in $GUEST_LIB_DIR)")
                 true
             } catch (t: Throwable) {
-                VortekRenderer.vlog("Gladio gagal start: ${t.javaClass.simpleName}: ${t.message}")
+                VortekRenderer.vlog("Gladio failed to start: ${t.javaClass.simpleName}: ${t.message}")
                 Log.e(TAG, "Gladio gagal start", t)
                 false
             }

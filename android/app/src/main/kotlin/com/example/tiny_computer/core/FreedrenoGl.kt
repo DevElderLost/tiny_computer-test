@@ -149,7 +149,7 @@ object FreedrenoGl {
         val stage = File(ctx.cacheDir, "fdgl-${System.nanoTime()}")
         try {
             stage.mkdirs()
-            val input = ctx.contentResolver.openInputStream(uri) ?: throw IOException("tidak bisa membuka $uri")
+            val input = ctx.contentResolver.openInputStream(uri) ?: throw IOException("cannot open $uri")
             VulkanDrivers.extractStream(input, name.endsWith(".tzst", true) || name.endsWith(".tar.zst", true), stage)
             return install(ctx, stage, name.removeSuffix(".zip").removeSuffix(".tzst").removeSuffix(".tar.zst"))
         } finally {
@@ -195,15 +195,15 @@ object FreedrenoGl {
         val files = stage.walkTopDown().filter { it.isFile }.toList()
         val lib = files.firstOrNull { it.name == LIB }
             ?: files.firstOrNull { it.name == "libGL.so.1.5.0" || it.name == "libGL.so" }
-            ?: throw IllegalArgumentException("Tidak ada libGL.so.1 di dalam paket.")
-        if (!VulkanDrivers.isAarch64Elf(lib)) throw IllegalArgumentException("libGL bukan ELF aarch64.")
+            ?: throw IllegalArgumentException("No libGL.so.1 in the package.")
+        if (!VulkanDrivers.isAarch64Elf(lib)) throw IllegalArgumentException("libGL is not an aarch64 ELF.")
         // bionic menaut "libc.so"; glibc menaut "libc.so.6" (sama seperti pembeda driver Linux vs Android di VulkanDrivers)
         if (!VulkanDrivers.containsAscii(lib, "libc.so.6"))
-            throw IllegalArgumentException("Build Android (bionic) dari Winlator tidak bisa dimuat kontainer glibc. Pakai build glibc dari CI Tiny Computer (extra/freedreno-gl).")
+            throw IllegalArgumentException("Android (bionic) builds from Winlator cannot be loaded by the glibc container. Use the glibc build from Tiny Computer CI (extra/freedreno-gl).")
         if (files.any { it.name.startsWith("libgallium") && it.name.endsWith(".so") })
-            throw IllegalArgumentException("Paket terpisah (libGL + libgallium) belum didukung; butuh libGL.so.1 monolitik (glx=xlib).")
+            throw IllegalArgumentException("Split packages (libGL + libgallium) are not supported yet; a monolithic libGL.so.1 (glx=xlib) is required.")
         if (!VulkanDrivers.containsAscii(lib, "/dev/kgsl-3d0"))
-            throw IllegalArgumentException("libGL ini tidak berisi driver Freedreno KGSL.")
+            throw IllegalArgumentException("This libGL does not contain the Freedreno KGSL driver.")
 
         val zipMeta = files.firstOrNull { it.name == META }?.let { runCatching { JSONObject(it.readText()) }.getOrNull() }
         val name = zipMeta?.optString("name", "").orEmpty().ifEmpty { displayName }
@@ -220,7 +220,7 @@ object FreedrenoGl {
                     .apply { if (bundledSha != null) put("bundledSha256", bundledSha) }.toString(2),
             )
             val target = File(root, id)
-            if (!tmp.renameTo(target)) throw IOException("tidak bisa memindahkan ke $target")
+            if (!tmp.renameTo(target)) throw IOException("cannot move to $target")
             // proses guest berjalan sebagai uid yang sama, tapi tetap buat dapat dibaca/dieksekusi
             target.setExecutable(true, false); target.setReadable(true, false)
             File(target, LIB).apply { setReadable(true, false); setExecutable(true, false) }
