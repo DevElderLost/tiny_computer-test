@@ -3727,6 +3727,10 @@ static void constraint_end(struct constraint *k, int tell_client, const char *wh
         constraint_origin(k, &ox, &oy);
         g_ptr_x = ox + k->hint_x;
         g_ptr_y = oy + k->hint_y;
+        /* The hint is used ONCE (wl_pointer set_cursor_position_hint is per request). A persistent lock that the game
+         * releases and retakes (a menu opens, a button toggles mouse-look) kept its first hint, usually the window
+         * centre from SetCursorPos(centre), and warped the cursor back there on every unlock. */
+        k->hint_set = 0;
     }
     g_raw_valid = 0;
     if (k->gave_keys) {

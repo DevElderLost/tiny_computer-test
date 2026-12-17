@@ -110,24 +110,41 @@ object BionicContainers {
         (0 until arr.length()).map { arr.getJSONObject(it) }.map { Info(it.getString("id"), it.optString("name", it.getString("id"))) }
     }.getOrDefault(emptyList())
 
-    private fun save(ctx: Context, list: List<Info>) {
+    private fun write(ctx: Context, list: List<Info>, default: Boolean) {
         val arr = JSONArray()
         list.forEach { arr.put(JSONObject().put("id", it.id).put("name", it.name)) }
-        file(ctx).apply { parentFile?.mkdirs() }.writeText(JSONObject().put("list", arr).toString())
+        file(ctx).apply { parentFile?.mkdirs() }.writeText(JSONObject().put("list", arr).put("default", default).toString())
     }
 
-    /** Container bawaan lebih dulu, lalu buatan pengguna. */
-    fun list(ctx: Context): List<Info> = listOf(Info(DEFAULT, "Default")) + stored(ctx)
+    private fun save(ctx: Context, list: List<Info>) = write(ctx, list, defaultPresent(ctx))
 
-    fun exists(ctx: Context, id: String) = id == DEFAULT || stored(ctx).any { it.id == id }
+    /**
+     * Apakah container "Default" (pengaturan lama, kunci bionicXxx) ada. Tidak ada container bawaan lagi: container hanya muncul bila
+     * dibuat pengguna. Pemasangan lama yang sudah memakai Default (Proton terpilih atau prefix-nya ada) tetap memilikinya sampai
+     * dihapus; keputusan itu dicatat sekali di containers.json supaya tidak berubah.
+     */
+    fun defaultPresent(ctx: Context): Boolean {
+        runCatching { JSONObject(file(ctx).readText()) }.getOrNull()?.takeIf { it.has("default") }?.let { return it.optBoolean("default") }
+        val legacy = BionicSettings(DEFAULT)
+        val inUse = legacy.wineImport.isNotEmpty() || File(BionicWine.root(ctx), "compat/default").isDirectory
+        write(ctx, stored(ctx), inUse)
+        return inUse
+    }
+
+    /** Container buatan pengguna (dan Default lama yang masih dipakai). Kosong pada pemasangan baru. */
+    fun list(ctx: Context): List<Info> = (if (defaultPresent(ctx)) listOf(Info(DEFAULT, "Default")) else emptyList()) + stored(ctx)
+
+    fun exists(ctx: Context, id: String) = if (id == DEFAULT) defaultPresent(ctx) else stored(ctx).any { it.id == id }
 
     fun name(ctx: Context, id: String) = list(ctx).firstOrNull { it.id == id }?.name ?: id
 
-    fun settings(ctx: Context, id: String): BionicSettings = BionicSettings(if (exists(ctx, id)) id else DEFAULT)
+    /** Setelan container [id]; bila tidak ada, container pertama; bila belum ada container sama sekali, penampung kosong (tanpa jalur bionic). */
+    fun settings(ctx: Context, id: String): BionicSettings =
+        BionicSettings(if (exists(ctx, id)) id else list(ctx).firstOrNull()?.id ?: DEFAULT)
 
-    /** Container yang dipakai shortcut [appId]: pilihan di setelan Shortcut, atau container bawaan. */
+    /** Container yang dipakai shortcut [appId]: pilihan di setelan Shortcut, atau container pertama. */
     fun forApp(ctx: Context, appId: String?): BionicSettings =
-        BionicSettings(settings(ctx, appId?.let { ShortcutPrefs.get(it).bionicContainer }.orEmpty().ifEmpty { DEFAULT }).id, appId)
+        BionicSettings(settings(ctx, appId?.let { ShortcutPrefs.get(it).bionicContainer }.orEmpty()).id, appId)
 
     fun create(ctx: Context, name: String): Info {
         val rnd = SecureRandom()
@@ -148,14 +165,20 @@ object BionicContainers {
 
     fun compatDir(ctx: Context, bc: BionicSettings) = File(BionicWine.root(ctx), "compat/${compatName(bc.id, bc)}")
 
-    /** Menghapus container beserta prefix-nya (data game di prefix ikut hilang). Container bawaan tidak bisa dihapus. */
+    /** Menghapus container beserta prefix-nya (data game di prefix ikut hilang). Berlaku juga untuk Default lama. */
     fun delete(ctx: Context, id: String) {
-        if (id == DEFAULT || !exists(ctx, id)) return
+        if (!exists(ctx, id)) return
         BionicWine.killAll(ctx)
         runCatching { ExeShortcuts.remove(ExeShortcuts.wfmId(id)) }
         compatDir(ctx, BionicSettings(id)).deleteTreeSafe()
-        TinyPrefs.removeKeys("bc.$id.")
-        save(ctx, stored(ctx).filter { it.id != id })
+        if (id == DEFAULT) {
+            // Default memakai kunci lama: kosongkan pilihan Proton supaya tidak ada container hantu yang masih menjalankan bionic
+            BionicSettings(DEFAULT).wineImport = ""
+            write(ctx, stored(ctx), false)
+        } else {
+            TinyPrefs.removeKeys("bc.$id.")
+            save(ctx, stored(ctx).filter { it.id != id })
+        }
     }
 
     /** Menghapus hanya prefix container (setelan dipertahankan): dibuat ulang saat peluncuran berikutnya. */

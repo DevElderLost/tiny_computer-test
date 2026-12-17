@@ -94,6 +94,7 @@ fun ContainersScreen(onRunApp: (String) -> Unit = {}) {
                 },
             ) {
                 val list = remember(rev, selected) { BionicContainers.list(ctx) }
+                if (list.isEmpty()) DeckNote("No container yet. Tap + to create one, then pick a Proton for it in Components.")
                 list.forEach { c ->
                     val bc = BionicContainers.settings(ctx, c.id)
                     val proton = bc.wineImport.ifEmpty {
@@ -102,9 +103,7 @@ fun ContainersScreen(onRunApp: (String) -> Unit = {}) {
                     DeckRow("${c.name}\n$proton · ${bc.gfx}", null) {
                         Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(6.dp)) {
                             DeckHeaderIconAction(Icons.Filled.Settings, "Container settings: ${c.name}") { selected = c.id }
-                            if (c.id != BionicContainers.DEFAULT) {
-                                DeckHeaderIconAction(Icons.Filled.Delete, "Delete container ${c.name}") { confirmDelete = c }
-                            }
+                            DeckHeaderIconAction(Icons.Filled.Delete, "Delete container ${c.name}") { confirmDelete = c }
                             DeckHeaderIconAction(Icons.Filled.PlayArrow, "Run explorer (wfm.exe) in container ${c.name}") {
                                 val sid = ExeShortcuts.prepareWfm(ctx, c.id)
                                 if (sid != null) onRunApp(sid)
@@ -163,7 +162,7 @@ private fun ContainerDetail(id: String, onBack: () -> Unit, onDelete: () -> Unit
                 BionicContainers.name(ctx, id), Modifier.weight(1f).padding(start = 12.dp),
                 style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface,
             )
-            if (id != BionicContainers.DEFAULT) DeckHeaderIconAction(Icons.Filled.Delete, "Delete container", onDelete)
+            DeckHeaderIconAction(Icons.Filled.Delete, "Delete container", onDelete)
         }
         if (isLandscape()) {
             Row(Modifier.fillMaxWidth().weight(1f)) {

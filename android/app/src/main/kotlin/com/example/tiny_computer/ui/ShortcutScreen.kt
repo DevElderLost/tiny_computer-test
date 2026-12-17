@@ -496,9 +496,11 @@ private fun AppSettingsDialog(app: DesktopApps.App, onRemoved: () -> Unit, onSho
     // .exe lewat Wine bionic: setelan Linux diganti setelan container bionic (ditimpa khusus Shortcut ini)
     val wineApp = remember(app.id, s.command) { Cfg.bionicWine && BionicWine.toolDir(ctx) != null && ShortcutRunner.isWineApp(app.id) }
     var bionicRev by remember(app.id) { mutableIntStateOf(0) }
-    val containerId = s.bionicContainer.takeIf { BionicContainers.exists(ctx, it) } ?: BionicContainers.DEFAULT
+    // tanpa container buatan pengguna tidak ada setelan bionic: shortcut memakai Wine di kontainer Linux
+    val containerId = s.bionicContainer.takeIf { BionicContainers.exists(ctx, it) } ?: BionicContainers.list(ctx).firstOrNull()?.id
     @Composable
     fun Bionic(section: BionicSection) = key(containerId, bionicRev) {
+        if (containerId == null) { DeckNote("No container yet. Create one in the Containers tab to use bionic Wine."); return@key }
         BionicContainerSettings(containerId, {}, app.id, section)
         Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
             DeckButton("Use container settings (all tabs)", Modifier.weight(1f), primary = false) {
@@ -695,10 +697,11 @@ private fun AppSettingsDialog(app: DesktopApps.App, onRemoved: () -> Unit, onSho
                                     // ---- Container Wine bionic (Proton + prefix) untuk program .exe
                                     DeckGroup("Container Wine bionic", help = "Applies to .exe shortcuts running through bionic Wine. Manage containers in the Containers tab.") {
                                         val containers = remember { BionicContainers.list(ctx) }
-                                        DeckChoiceRow(
+                                        if (containers.isEmpty() || containerId == null) DeckNote("No container yet. Create one in the Containers tab.")
+                                        else DeckChoiceRow(
                                             "Container", null,
                                             containers.map { it.id to it.name },
-                                            if (containers.any { it.id == s.bionicContainer }) s.bionicContainer else BionicContainers.DEFAULT,
+                                            containerId,
                                         ) { update(s.copy(bionicContainer = it)) }
                                     }
                                     Bionic(BionicSection.GENERAL)

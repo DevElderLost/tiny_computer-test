@@ -59,7 +59,8 @@ object BionicWine {
         BionicImport.wineFiles(ctx, bc) ?: toolDir(ctx)?.takeIf { hasBundledWine(it) }?.let { File(it, "files") }
 
     /** Core terpasang, saklar global menyala, dan container [bc] punya Wine untuk dijalankan. */
-    fun usable(ctx: Context, bc: BionicSettings) = Cfg.bionicWine && toolDir(ctx) != null && wineFor(ctx, bc) != null
+    fun usable(ctx: Context, bc: BionicSettings) =
+        Cfg.bionicWine && toolDir(ctx) != null && BionicContainers.exists(ctx, bc.id) && wineFor(ctx, bc) != null
 
     fun installed(ctx: Context) = toolDir(ctx) != null
 
@@ -341,6 +342,8 @@ object BionicWine {
      */
     fun hostScript(ctx: Context, appId: String, xpp: Boolean, prepareStatus: File? = null, job: File? = null): String? {
         val tool = toolDir(ctx)?.takeIf { Cfg.bionicWine } ?: return null
+        // tidak ada container sama sekali (belum dibuat pengguna): bukan jalur bionic
+        if (BionicContainers.list(ctx).isEmpty()) return null
         val bc = BionicContainers.forApp(ctx, appId)
         // container tanpa Proton (dan tanpa paket lengkap lama): bukan jalur bionic, shortcut memakai Wine di kontainer
         val wineDir = wineFor(ctx, bc)
