@@ -808,6 +808,13 @@ apply_graphics
 apply_audio
 apply_pad
 echo "$(date +%H:%M:%S) prefix siap dipakai"
+# Pekerjaan pemasangan komponen Windows (dari aplikasi, lihat WinInstaller): skrip dibuat aplikasi, memakai wine_/winpath/programs_left
+if [ -n "${TINY_BIONIC_JOB:-}" ] && [ -f "$TINY_BIONIC_JOB" ]; then
+  echo "$(date +%H:%M:%S) menjalankan pekerjaan komponen: $TINY_BIONIC_JOB"
+  . "$TINY_BIONIC_JOB"
+  stop_wine
+  echo "$(date +%H:%M:%S) pekerjaan komponen selesai"
+fi
 # Hanya persiapan (dipanggil aplikasi sebelum layar dibuka): berhenti di sini, program tidak dijalankan
 if [ -n "${TINY_BIONIC_PREPARE_ONLY:-}" ]; then step 100 "Selesai"; exit 0; fi
 

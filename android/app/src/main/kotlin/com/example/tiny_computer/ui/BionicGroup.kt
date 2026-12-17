@@ -1,5 +1,9 @@
 package com.example.tiny_computer.ui
 
+import android.widget.Toast
+import androidx.compose.runtime.produceState
+import com.example.tiny_computer.core.WinCatalog
+import com.example.tiny_computer.core.WinInstaller
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.Modifier
 import androidx.compose.foundation.layout.padding
@@ -137,6 +141,9 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit, appId: String? = 
     var cpu by remember { mutableStateOf(bc.cpuList) }
     var startup by remember { mutableStateOf(bc.startup) }
     var winComp by remember { mutableStateOf(bc.winComponents) }
+    var videoDec by remember { mutableStateOf(bc.videoDecoder) }
+    var softDec by remember { mutableStateOf(bc.softwareDecoding) }
+    var catQuery by remember { mutableStateOf("") }
     var envVars by remember { mutableStateOf(bc.envVars) }
     var glDrv by remember { mutableStateOf(bc.glDriver) }
     var ntsync by remember { mutableStateOf(bc.ntsync) }
@@ -263,6 +270,19 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit, appId: String? = 
             ) { startup = it; bc.startup = it }
         }
         if (show(BionicSection.COMPONENTS)) {
+            // Codec video seperti Winlator: dipilih terpisah dari DLL komponen
+            DeckNote("Video codec")
+            DeckChoiceRow(
+                "Built-in decoder",
+                "GStreamer is the Wine default. FFmpeg (winedmo) sets WINE_USE_DMO=1; try it when videos stay black or crash with GStreamer.",
+                listOf("gstreamer" to "GStreamer", "ffmpeg" to "FFmpeg (winedmo)"),
+                videoDec,
+            ) { videoDec = it; bc.videoDecoder = it }
+            DeckToggleRow(
+                "Software decoding",
+                "Skips the DXGI device manager (WINE_DO_NOT_CREATE_DXGI_DEVICE_MANAGER=1) so games decode video on the CPU. Fixes green or black video on some GPUs.",
+                softDec,
+            ) { softDec = it; bc.softwareDecoding = it }
             DeckNote("Windows components (on = native Windows DLLs, off = Wine builtin)")
             val comps = remember { WinComponents.available(ctx) }
             if (comps.isEmpty()) DeckNote("This APK has no assets/wincomponents.")
@@ -273,6 +293,7 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit, appId: String? = 
                     bc.winComponents = winComp
                 }
             }
+            WinCatalogGroup(bc, catQuery) { catQuery = it }
         }
         if (show(BionicSection.VIDEO)) {
             DeckToggleRow(
@@ -406,4 +427,36 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit, appId: String? = 
             scope.launch { withContext(Dispatchers.IO) { BionicContainers.resetPrefix(ctx, id) } }
         }
     }
+}
+
+
+/** Komponen Windows yang diunduh dari katalog (Visual C++, LAV Filters, DirectX, .NET, ...) dan dipasang di dalam prefix. */
+@Composable
+private fun WinCatalogGroup(bc: BionicSettings, query: String, onQuery: (String) -> Unit) {
+    val ctx = LocalContext.current.applicationContext
+    val catalog by produceState(WinCatalog.items) { value = withContext(Dispatchers.IO) { runCatching { WinCatalog.load(ctx) }.getOrDefault(WinCatalog.items) } }
+    val list = remember(catalog) { WinCatalog.installable() }
+    val installed = remember(TaskProgress.finished, bc.id) { WinInstaller.installed(ctx, bc) }
+    val mine = TaskProgress.tag == WinInstaller.TAG
+    DeckNote("Download components (installed inside this container's prefix, shared by all its games)")
+    if (mine && TaskProgress.active) {
+        val p = TaskProgress.percent
+        DeckInfoRow(TaskProgress.step.ifEmpty { TaskProgress.title }, if (p in 0..100) "$p%" else "…")
+    } else if (mine) {
+        TaskProgress.error?.let { DeckNote("Failed: $it") }
+    }
+    if (list.isEmpty()) {
+        DeckNote(if (catalog.isEmpty()) "Loading the component catalog… (needs a connection the first time)" else "Nothing installable in the catalog.")
+        return
+    }
+    DeckTextRow("Search", query) { onQuery(it.trim()) }
+    val shown = list.filter { query.isEmpty() || it.name.contains(query, true) || it.description.contains(query, true) }
+    shown.take(40).forEach { c ->
+        val have = c.name in installed
+        DeckActionRow(c.name, c.description, if (have) "Reinstall" else "Install") {
+            val started = TaskProgress.launch(WinInstaller.TAG, "Installing ${c.name}") { WinInstaller.install(ctx, bc, c) }
+            if (!started) Toast.makeText(ctx, "Wait until ${TaskProgress.title} finishes", Toast.LENGTH_SHORT).show()
+        }
+    }
+    if (shown.size > 40) DeckNote("${shown.size - 40} more: narrow the search")
 }

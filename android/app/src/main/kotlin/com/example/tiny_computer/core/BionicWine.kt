@@ -339,7 +339,7 @@ object BionicWine {
      * Skrip sh host untuk [appId], atau null bila shortcut ini tidak lewat jalur bionic (saklar mati, paket belum
      * terpasang, atau perintahnya bukan `wine ...`). Dipakai Launcher sebagai pengganti proot aplikasi.
      */
-    fun hostScript(ctx: Context, appId: String, xpp: Boolean, prepareStatus: File? = null): String? {
+    fun hostScript(ctx: Context, appId: String, xpp: Boolean, prepareStatus: File? = null, job: File? = null): String? {
         val tool = toolDir(ctx)?.takeIf { Cfg.bionicWine } ?: return null
         val bc = BionicContainers.forApp(ctx, appId)
         // container tanpa Proton (dan tanpa paket lengkap lama): bukan jalur bionic, shortcut memakai Wine di kontainer
@@ -428,6 +428,8 @@ object BionicWine {
             // hanya menyiapkan prefix (tanpa menjalankan program): skrip berhenti setelah "prefix siap dipakai"
             env += "TINY_BIONIC_PREPARE_ONLY" to "1"
             env += "TINY_BIONIC_PREPARE_STATUS" to prepareStatus.absolutePath
+            // skrip pekerjaan pemasangan komponen: dijalankan skrip bionic setelah prefix siap (lihat WinInstaller)
+            if (job != null) env += "TINY_BIONIC_JOB" to job.absolutePath
         }
         env += "TINY_BIONIC_GFX" to gfx
         // pad (logika Winlator): backend winebus, XInput mati/nyala, XInput eksklusif; env shortcut di bawah menimpanya
@@ -515,10 +517,15 @@ object BionicWine {
      * Bila prefix sudah siap, skrip selesai dalam sekejap dan popup tidak sempat tampil. Blokir: panggil dari thread latar.
      * Mengembalikan false bila persiapan gagal (layar tetap dibuka; galatnya terbaca di log peluncuran).
      */
-    fun preparePrefix(ctx: Context, appId: String): Boolean {
+    fun preparePrefix(ctx: Context, appId: String): Boolean = runPrepare(ctx, appId, null)
+
+    /** Menjalankan skrip pekerjaan [job] (pemasangan komponen) di prefix container [appId]; progres lewat [TaskProgress]. */
+    fun runJob(ctx: Context, appId: String, job: File): Boolean = runPrepare(ctx, appId, job)
+
+    private fun runPrepare(ctx: Context, appId: String, job: File?): Boolean {
         val status = File(ctx.cacheDir, "bionic-prepare.status").apply { delete() }
-        val script = hostScript(ctx, appId, false, status) ?: return true
-        TaskProgress.begin("Preparing Wine prefix", delayMs = 400, tag = TaskProgress.PREFIX)
+        val script = hostScript(ctx, appId, false, status, job) ?: return job == null
+        if (job == null) TaskProgress.begin("Preparing Wine prefix", delayMs = 400, tag = TaskProgress.PREFIX)
         try {
             val p = ProcessBuilder("/system/bin/sh", "-c", script).redirectErrorStream(true).start()
             // keluaran skrip dibuang (log ada di berkas log skrip); dibaca terus supaya pipa tidak penuh
@@ -527,8 +534,13 @@ object BionicWine {
             while (true) {
                 runCatching { status.readText().trim() }.getOrNull()?.takeIf { it != last }?.let { line ->
                     last = line
-                    val pct = line.substringBefore('|').toIntOrNull()
-                    TaskProgress.update(line.substringAfter('|'), pct ?: -1)
+                    if (job != null) {
+                        // saat pekerjaan komponen: hanya baris "J<persen>|teks" dari skrip pekerjaan yang ditampilkan
+                        if (line.startsWith("J")) TaskProgress.update(line.substringAfter('|'), line.substringBefore('|').drop(1).toIntOrNull() ?: -1)
+                    } else {
+                        val pct = line.substringBefore('|').toIntOrNull()
+                        TaskProgress.update(line.substringAfter('|'), pct ?: -1)
+                    }
                 }
                 if (runCatching { p.exitValue() }.isSuccess) break
                 Thread.sleep(150)
@@ -537,7 +549,7 @@ object BionicWine {
             if (code != 0) Log.w(TAG, "persiapan prefix keluar dengan kode $code")
             return code == 0
         } finally {
-            TaskProgress.end()
+            if (job == null) TaskProgress.end()
             status.delete()
         }
     }
@@ -550,6 +562,9 @@ object BionicWine {
         // bawaan Winlator bila tidak ada di env container (env container ditambahkan sesudahnya dan menimpa)
         e += "WINE_FAST_YIELD" to "1"
         e += "WINE_OFFSCREEN_CHECK_MS" to "100"
+        // codec video seperti Winlator: ffmpeg (winedmo) menggantikan GStreamer; dekode perangkat lunak mematikan DXGI device manager
+        if (bc.videoDecoder == "ffmpeg") e += "WINE_USE_DMO" to "1"
+        if (bc.softwareDecoding) e += "WINE_DO_NOT_CREATE_DXGI_DEVICE_MANAGER" to "1"
         when (bc.wineDebug) {
             "off" -> e += "WINEDEBUG" to "-all"
             "errors" -> e += "WINEDEBUG" to "err+all"

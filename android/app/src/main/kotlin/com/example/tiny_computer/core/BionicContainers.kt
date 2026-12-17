@@ -47,6 +47,10 @@ class BionicSettings(val id: String, private val appId: String? = null) {
     /** normal | essential | aggressive */
     var startup by str("bionicStartup", "startup", "normal")
     /** Comma-separated ids of native Windows components. */
+    /** Dekoder video bawaan Wine (seperti Winlator): gstreamer | ffmpeg (winedmo, WINE_USE_DMO=1). */
+    var videoDecoder by str("bionicVideoDecoder", "videoDecoder", "gstreamer")
+    /** Dekode perangkat lunak: tanpa DXGI device manager (WINE_DO_NOT_CREATE_DXGI_DEVICE_MANAGER=1), untuk video yang hijau/hitam. */
+    var softwareDecoding by bool("bionicSoftwareDecoding", "softwareDecoding", false)
     var winComponents by str("bionicWinComponents", "winComponents", "direct3d,vcrun2010")
     /** Variabel lingkungan `K=V K=V` (seperti Container Winlator); menimpa bawaan, ditimpa env shortcut. */
     var envVars by str("bionicEnvVars", "envVars", BionicEnv.DEFAULT)
