@@ -1,5 +1,6 @@
 package com.example.tiny_computer.ui
 
+import com.example.tiny_computer.core.BionicWine
 import android.widget.Toast
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -482,6 +483,20 @@ private fun AppSettingsDialog(app: DesktopApps.App, onRemoved: () -> Unit, onSho
     var cw by remember(app.id) { mutableStateOf(ShortcutPrefs.parseSize(s.screen)?.first?.toString().orEmpty()) }
     var ch by remember(app.id) { mutableStateOf(ShortcutPrefs.parseSize(s.screen)?.second?.toString().orEmpty()) }
     var tabIndex by remember(app.id) { mutableIntStateOf(0) }
+    // .exe lewat Wine bionic: setelan Linux diganti setelan container bionic (ditimpa khusus Shortcut ini)
+    val wineApp = remember(app.id, s.command) { Cfg.bionicWine && BionicWine.toolDir(ctx) != null && ShortcutRunner.isWineApp(app.id) }
+    var bionicRev by remember(app.id) { mutableIntStateOf(0) }
+    val containerId = s.bionicContainer.takeIf { BionicContainers.exists(ctx, it) } ?: BionicContainers.DEFAULT
+    @Composable
+    fun Bionic(section: BionicSection) = key(containerId, bionicRev) {
+        BionicContainerSettings(containerId, {}, app.id, section)
+        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+            DeckButton("Use container settings (all tabs)", Modifier.weight(1f), primary = false) {
+                TinyPrefs.removeKeys("bsc.${app.id}.")
+                bionicRev++
+            }
+        }
+    }
     val tab = ShortcutTab.entries[tabIndex.coerceIn(0, ShortcutTab.entries.size - 1)]
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
@@ -562,9 +577,9 @@ private fun AppSettingsDialog(app: DesktopApps.App, onRemoved: () -> Unit, onSho
                                 }
                                 ShortcutTab.DISPLAY -> {
                                     DeckGroup(stringResource(R.string.tc_disp_title)) {
-                                        TriSwitchRow(stringResource(R.string.tc_sc_hidpi), null, s.hidpi, Cfg.isHidpiEnabled) { update(s.copy(hidpi = it)) }
+                                        if (!wineApp) TriSwitchRow(stringResource(R.string.tc_sc_hidpi), null, s.hidpi, Cfg.isHidpiEnabled) { update(s.copy(hidpi = it)) }
                                         // variabel HiDPI khusus aplikasi ini: hanya bermakna saat HiDPI dinyalakan
-                                        if (ShortcutPrefs.triState(s.hidpi) ?: Cfg.isHidpiEnabled) {
+                                        if (!wineApp && (ShortcutPrefs.triState(s.hidpi) ?: Cfg.isHidpiEnabled)) {
                                             DeckTextRow(stringResource(R.string.tc_ui_hidpi_env_var), hidpiText) {
                                                 hidpiText = it; update(s.copy(hidpiOpt = stored(it, Cfg.defaultHidpiOpt)))
                                             }
@@ -657,7 +672,7 @@ private fun AppSettingsDialog(app: DesktopApps.App, onRemoved: () -> Unit, onSho
                                             listOf(-1 to def) + VkMemLimit.STEPS.map { it to memLabel(it) },
                                             s.compositorMem,
                                         ) { update(s.copy(compositorMem = it)) }
-                                        DeckChoiceRow(
+                                        if (!wineApp) DeckChoiceRow(
                                             stringResource(R.string.tc_mem_vulkan), stringResource(R.string.tc_mem_vulkan_hint),
                                             listOf(-1 to def) + VkMemLimit.STEPS.map { it to memLabel(it) },
                                             s.vulkanMem,
@@ -677,7 +692,8 @@ private fun AppSettingsDialog(app: DesktopApps.App, onRemoved: () -> Unit, onSho
                                     val auto = stringResource(R.string.tc_drv_auto)
 
                                     // ---- Display server (+ setelan X++ atau Xwayland/Wayland)
-                                    DeckGroup(stringResource(R.string.tc_ui_display_server), help = stringResource(R.string.tc_sc_desktop_note)) {
+                                    // Wine bionic: hanya tampil bila pernah diubah, supaya bisa dikembalikan ke Default
+                                    if (!wineApp || s.display != ShortcutPrefs.DEFAULT) DeckGroup(stringResource(R.string.tc_ui_display_server), help = stringResource(R.string.tc_sc_desktop_note)) {
                                         DeckChoiceRow(
                                             stringResource(R.string.tc_gfx_server_row), null,
                                             listOf(
@@ -689,6 +705,7 @@ private fun AppSettingsDialog(app: DesktopApps.App, onRemoved: () -> Unit, onSho
                                             s.display,
                                         ) { update(s.copy(display = it)) }
                                     }
+                                    if (!wineApp) {
                                     if (xpp) {
                                         DeckGroup(stringResource(R.string.tc_gfx_xpp_group)) {
                                             DeckChoiceRow(
@@ -815,6 +832,8 @@ private fun AppSettingsDialog(app: DesktopApps.App, onRemoved: () -> Unit, onSho
                                         }
                                     }
 
+                                    }
+
                                     // ---- Container Wine bionic (Proton + prefix) untuk program .exe
                                     DeckGroup("Container Wine bionic", help = "Applies to .exe shortcuts running through bionic Wine. Manage containers in the Containers tab.") {
                                         val containers = remember { BionicContainers.list(ctx) }
@@ -824,6 +843,8 @@ private fun AppSettingsDialog(app: DesktopApps.App, onRemoved: () -> Unit, onSho
                                             if (containers.any { it.id == s.bionicContainer }) s.bionicContainer else BionicContainers.DEFAULT,
                                         ) { update(s.copy(bionicContainer = it)) }
                                     }
+
+                                    if (wineApp) Bionic(BionicSection.GRAPHICS)
 
                                     // ---- Driver tampilan compositor + HDR (dipilih saat compositor dinyalakan)
                                     DeckGroup(stringResource(R.string.tc_gfx_compositor_group), help = stringResource(R.string.tc_sc_compositor_note)) {
@@ -840,7 +861,7 @@ private fun AppSettingsDialog(app: DesktopApps.App, onRemoved: () -> Unit, onSho
                                     }
 
                                     // ---- Sesi desktop Shortcut
-                                    DeckGroup(stringResource(R.string.tc_gfx_session_group), help = stringResource(R.string.tc_sc_desktop_note)) {
+                                    if (!wineApp || s.desktopMode != ShortcutPrefs.DEFAULT) DeckGroup(stringResource(R.string.tc_gfx_session_group), help = stringResource(R.string.tc_sc_desktop_note)) {
                                         TriSwitchRow(
                                             stringResource(R.string.tc_ui_shortcut_desktop), stringResource(R.string.tc_ui_shortcut_desktop_hint),
                                             s.desktopMode, Cfg.shortcutDesktop,
@@ -852,7 +873,7 @@ private fun AppSettingsDialog(app: DesktopApps.App, onRemoved: () -> Unit, onSho
                                     }
                                 }
                                 // Sound mode khusus aplikasi ini: tidak mengubah mode audio global dan aplikasi lain.
-                                ShortcutTab.AUDIO -> DeckGroup(stringResource(R.string.tc_group_audio), help = stringResource(R.string.tc_sc_sound_hint)) {
+                                ShortcutTab.AUDIO -> if (wineApp) Bionic(BionicSection.AUDIO) else DeckGroup(stringResource(R.string.tc_group_audio), help = stringResource(R.string.tc_sc_sound_hint)) {
                                     DeckChoiceRow(
                                         stringResource(R.string.tc_sc_sound_mode), null,
                                         listOf(
@@ -874,7 +895,8 @@ private fun AppSettingsDialog(app: DesktopApps.App, onRemoved: () -> Unit, onSho
                                     }
                                 }
                                 // Controller layar khusus aplikasi ini: DroidDeck ATAU Winlator style (tidak pernah keduanya) atau tidak ada
-                                ShortcutTab.CONTROLLER -> DeckGroup(stringResource(R.string.tc_nav_controller)) {
+                                ShortcutTab.CONTROLLER -> {
+                                DeckGroup(stringResource(R.string.tc_nav_controller)) {
                                     DeckChoiceRow(
                                         stringResource(R.string.tc_sc_controller_mode), null,
                                         listOf(
@@ -894,6 +916,8 @@ private fun AppSettingsDialog(app: DesktopApps.App, onRemoved: () -> Unit, onSho
                                             s.profile,
                                         ) { update(s.copy(profile = it)) }
                                     }
+                                }
+                                if (wineApp) Bionic(BionicSection.CONTROLLER)
                                 }
                             }
                         }

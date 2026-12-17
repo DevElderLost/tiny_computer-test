@@ -34,6 +34,7 @@ pthread_t g_thread;
 std::atomic<bool> g_run{false};
 std::atomic<bool> g_alive{false};
 std::atomic<bool> g_need_reopen{false};
+std::atomic<int64_t> g_last_cb{0};       // ms; callback audio terakhir
 std::atomic<int> g_buffer_ms{40};
 std::atomic<int> g_stream_state{0};      // 0 tutup, 1 terbuka
 std::atomic<int> g_xruns{0};
@@ -48,6 +49,9 @@ int64_t nowMs() {
 }
 
 aaudio_data_callback_result_t onData(AAudioStream *, void *, void *audio, int32_t frames) {
+    timespec ts;
+    clock_gettime(CLOCK_MONOTONIC, &ts);
+    g_last_cb = (int64_t)ts.tv_sec * 1000 + ts.tv_nsec / 1000000;
     ta_server_render(g_server, static_cast<int16_t *>(audio), frames);
     return AAUDIO_CALLBACK_RESULT_CONTINUE;
 }
@@ -93,6 +97,7 @@ bool openStream() {
             continue;
         }
         g_stream = s;
+        g_last_cb = nowMs();
         g_xruns = 0;
         g_buffer_frames = got > 0 ? got : want;
         g_stream_state = 1;
@@ -137,6 +142,13 @@ void *serverThread(void *) {
         int clients = ta_server_pump(g_server, 2);
         int64_t now = nowMs();
         if (g_need_reopen.exchange(false)) { closeStream(); lastTry = 0; }
+        // stream bisa berhenti memanggil callback tanpa error callback: buka ulang
+        if (g_stream && now - g_last_cb.load() > 1500) {
+            LOGW("callback AAudio berhenti -> stream dibuka ulang");
+            closeStream();
+            lastTry = 0;
+        }
+        if (!g_stream) ta_server_reap(g_server);
         if (clients > 0) {
             idleSince = 0;
             if (!g_stream && now - lastTry > 300) { lastTry = now; openStream(); }

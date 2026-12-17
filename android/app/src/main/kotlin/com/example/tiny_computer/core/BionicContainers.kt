@@ -14,16 +14,21 @@ import java.security.SecureRandom
  * global yang sudah ada sebelum fitur Containers tetap berlaku untuk container itu. Container lain memakai "bc.<id>.<nama>".
  * Paket Proton/DXVK/VKD3D/FEX/Cross86/Turnip yang diimpor dipakai bersama; container hanya memilih salah satunya.
  */
-class BionicSettings(val id: String) {
+class BionicSettings(val id: String, private val appId: String? = null) {
     private fun k(legacy: String, name: String) = if (id == BionicContainers.DEFAULT) legacy else "bc.$id.$name"
 
+    // Setelan per Shortcut (bsc.<app>.<nama>) menimpa container. Proton tidak ditimpa: prefix milik container.
+    private fun own(name: String) = appId?.takeIf { name != "wine" }?.let { "bsc.$it.$name" }
+    private fun rk(legacy: String, name: String) = own(name)?.takeIf { TinyPrefs.contains(it) } ?: k(legacy, name)
+    private fun wk(legacy: String, name: String) = own(name) ?: k(legacy, name)
+
     private inner class StrProp(val legacy: String, val name: String, val def: String) {
-        operator fun getValue(thisRef: Any?, p: kotlin.reflect.KProperty<*>): String = TinyPrefs.getString(k(legacy, name), def)
-        operator fun setValue(thisRef: Any?, p: kotlin.reflect.KProperty<*>, v: String) = TinyPrefs.setString(k(legacy, name), v)
+        operator fun getValue(thisRef: Any?, p: kotlin.reflect.KProperty<*>): String = TinyPrefs.getString(rk(legacy, name), def)
+        operator fun setValue(thisRef: Any?, p: kotlin.reflect.KProperty<*>, v: String) = TinyPrefs.setString(wk(legacy, name), v)
     }
     private inner class BoolProp(val legacy: String, val name: String, val def: Boolean) {
-        operator fun getValue(thisRef: Any?, p: kotlin.reflect.KProperty<*>): Boolean = TinyPrefs.getBool(k(legacy, name), def)
-        operator fun setValue(thisRef: Any?, p: kotlin.reflect.KProperty<*>, v: Boolean) = TinyPrefs.setBool(k(legacy, name), v)
+        operator fun getValue(thisRef: Any?, p: kotlin.reflect.KProperty<*>): Boolean = TinyPrefs.getBool(rk(legacy, name), def)
+        operator fun setValue(thisRef: Any?, p: kotlin.reflect.KProperty<*>, v: Boolean) = TinyPrefs.setBool(wk(legacy, name), v)
     }
     private fun str(legacy: String, name: String, def: String = "") = StrProp(legacy, name, def)
     private fun bool(legacy: String, name: String, def: Boolean) = BoolProp(legacy, name, def)
@@ -54,8 +59,8 @@ class BionicSettings(val id: String) {
     var waylandSyncPresent by bool("bionicWaylandSyncPresent", "syncPresent", false)
     var waylandZeroCopy by bool("bionicWaylandZeroCopy", "zeroCopy", true)
     var dxvkFps: Int
-        get() = TinyPrefs.getInt(k("bionicDxvkFps", "dxvkFps"), 0)
-        set(v) = TinyPrefs.setInt(k("bionicDxvkFps", "dxvkFps"), v)
+        get() = TinyPrefs.getInt(rk("bionicDxvkFps", "dxvkFps"), 0)
+        set(v) = TinyPrefs.setInt(wk("bionicDxvkFps", "dxvkFps"), v)
     var dxvkLatency1 by bool("bionicDxvkLatency1", "dxvkLat1", false)
     var dxvkAsync by bool("bionicDxvkAsync", "dxvkAsync", false)
     /** Driver OpenGL: auto (bawaan paket/core: Zink) | zink (Mesa Zink Winlator-Ludashi) | freedreno (Mesa Freedreno/kgsl Winlator-Ludashi). */
@@ -70,16 +75,16 @@ class BionicSettings(val id: String) {
     var audioApi by str("bionicAudioApi", "audioApi", "auto")
     /** Buffer ALSA-Oboe (byte, kelipatan 512); 0 = bawaan. */
     var oboeBuffer: Int
-        get() = TinyPrefs.getInt(k("bionicOboeBuf", "oboeBuf"), 0)
-        set(v) = TinyPrefs.setInt(k("bionicOboeBuf", "oboeBuf"), v)
+        get() = TinyPrefs.getInt(rk("bionicOboeBuf", "oboeBuf"), 0)
+        set(v) = TinyPrefs.setInt(wk("bionicOboeBuf", "oboeBuf"), v)
     /** Latensi PulseAudio GN (ms); 0 = bawaan. */
     var pulseLatency: Int
-        get() = TinyPrefs.getInt(k("bionicPulseLat", "pulseLat"), 0)
-        set(v) = TinyPrefs.setInt(k("bionicPulseLat", "pulseLat"), v)
+        get() = TinyPrefs.getInt(rk("bionicPulseLat", "pulseLat"), 0)
+        set(v) = TinyPrefs.setInt(wk("bionicPulseLat", "pulseLat"), v)
     /** Buffer Direct Sound (ms); 0 = ikut Pengaturan > Audio. */
     var audioBufferMs: Int
-        get() = TinyPrefs.getInt(k("bionicAudioBuf", "audioBuf"), 0)
-        set(v) = TinyPrefs.setInt(k("bionicAudioBuf", "audioBuf"), v)
+        get() = TinyPrefs.getInt(rk("bionicAudioBuf", "audioBuf"), 0)
+        set(v) = TinyPrefs.setInt(wk("bionicAudioBuf", "audioBuf"), v)
     var dxvkAsyncCache by bool("bionicDxvkAsyncCache", "dxvkAsyncCache", false)
     /** Backend pad winebus: auto (bawaan Wine) | evdev (/dev/input) | hidraw (/dev/hidraw*) | sdl (hanya SDL). Env shortcut TINY_BIONIC_PAD_BACKEND menimpa. */
     var padBackend by str("bionicPadBackend", "padBackend", "auto")
@@ -118,7 +123,7 @@ object BionicContainers {
 
     /** Container yang dipakai shortcut [appId]: pilihan di setelan Shortcut, atau container bawaan. */
     fun forApp(ctx: Context, appId: String?): BionicSettings =
-        settings(ctx, appId?.let { ShortcutPrefs.get(it).bionicContainer }.orEmpty().ifEmpty { DEFAULT })
+        BionicSettings(settings(ctx, appId?.let { ShortcutPrefs.get(it).bionicContainer }.orEmpty().ifEmpty { DEFAULT }).id, appId)
 
     fun create(ctx: Context, name: String): Info {
         val rnd = SecureRandom()

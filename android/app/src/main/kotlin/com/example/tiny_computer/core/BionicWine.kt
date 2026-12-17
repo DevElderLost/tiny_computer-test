@@ -365,7 +365,9 @@ object BionicWine {
         // desktop = ukuran layar per shortcut (Setting shortcut > Screen) atau, bila kosong, ukuran Open Desktop (Pengaturan
         // Output resolution); desktop yang menyala / sesi yang berjalan memakai ukurannya ([Launcher.sessionSize]). "/desktop=..."
         // yang sudah ditulis di perintah shortcut menang; TINY_BIONIC_DESKTOP=0 di env shortcut menjalankan langsung tanpa explorer.
-        if (desktop.isEmpty() && prog[0].endsWith(".exe", ignoreCase = true)) {
+        // Ukuran layar yang dipilih di setelan Shortcut juga menang atas "shell,LxT" yang tertulis di perintah
+        val screenSet = ShortcutPrefs.screenSize(appId) != null && desktop.startsWith("shell,")
+        if (screenSet || (desktop.isEmpty() && prog[0].endsWith(".exe", ignoreCase = true))) {
             val (dw, dh) = Launcher.sessionSize(ctx, appId)
             desktop = "shell,${dw}x${dh}"
         }

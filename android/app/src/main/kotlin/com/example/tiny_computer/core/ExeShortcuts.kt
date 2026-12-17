@@ -222,6 +222,7 @@ object ExeShortcuts {
         DesktopApps.forgetIcon(id)
         synchronized(noIcon) { noIcon -= id }
         ShortcutPrefs.reset(id)
+        TinyPrefs.removeKeys("bsc.$id.")
         File(TinyEnv.dataPath, "tiny/shortcuts/run-${safe(id)}.sh").delete()
         File(TinyEnv.containerDir(), "home/tiny/.vnc/shortcut-${safe(id)}.log").delete()
         return ok

@@ -62,7 +62,8 @@ object BionicAudio {
         try {
             ctx.assets.open(PLUGIN_ASSET).use { i ->
                 val bytes = i.readBytes()
-                if (!plugin.isFile || plugin.length() != bytes.size.toLong()) {
+                // bandingkan isi, bukan ukuran: build baru bisa berukuran sama sehingga plugin lama tertinggal
+                if (!plugin.isFile || !plugin.readBytes().contentEquals(bytes)) {
                     val tmp = File(dir, "$PLUGIN_NAME.tmp")
                     tmp.writeBytes(bytes)
                     tmp.setReadable(true, false); tmp.setExecutable(true, false)

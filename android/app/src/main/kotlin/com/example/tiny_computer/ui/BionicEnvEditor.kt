@@ -5,6 +5,46 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
+import androidx.compose.foundation.BorderStroke
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardOptions
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.outlined.Add
+import androidx.compose.material.icons.outlined.DeleteOutline
+import androidx.compose.material.icons.outlined.KeyboardArrowDown
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Switch
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableStateListOf
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.KeyboardType
+import androidx.compose.ui.unit.dp
 import com.example.tiny_computer.core.BionicEnv
 
 private enum class EnvVarKind { CHECK, SELECT, MULTI, NUMBER, TEXT }
@@ -13,6 +53,8 @@ private class EnvVarSpec(val kind: EnvVarKind, val options: List<String> = empty
 private val ENV_VAR_SPECS: Map<String, EnvVarSpec> = linkedMapOf(
     "ZINK_DESCRIPTORS" to EnvVarSpec(EnvVarKind.SELECT, listOf("auto", "lazy", "cached", "notemplates")),
     "ZINK_DEBUG" to EnvVarSpec(EnvVarKind.MULTI, listOf("nir", "spirv", "tgsi", "validation", "sync", "compact", "noreorder")),
+    "MESA_SHADER_CACHE_MAX_SIZE" to EnvVarSpec(EnvVarKind.TEXT),
+    "DXVK_DISABLE_TIMELINE_SEMAPHORES" to EnvVarSpec(EnvVarKind.CHECK, listOf("0", "1")),
     "MESA_SHADER_CACHE_DISABLE" to EnvVarSpec(EnvVarKind.CHECK, listOf("false", "true")),
     "mesa_glthread" to EnvVarSpec(EnvVarKind.CHECK, listOf("false", "true")),
     "WINEESYNC" to EnvVarSpec(EnvVarKind.CHECK, listOf("0", "1")),
@@ -35,47 +77,141 @@ private val ENV_VAR_SPECS: Map<String, EnvVarSpec> = linkedMapOf(
     "WINEDLLOVERRIDES" to EnvVarSpec(EnvVarKind.TEXT),
 )
 
-/** Editor variabel lingkungan container, padanan EnvVarsView Winlator. */
+private const val CUSTOM = "Custom…"
+
+/** Editor variabel lingkungan container, diport dari EnvironmentVariablesEditor Winlator. */
 @Composable
 internal fun BionicEnvEditor(env: String, onChange: (String) -> Unit) {
     val vars = BionicEnv.parse(env)
-    var expanded by remember { mutableStateOf("") }
+    var addOpen by remember { mutableStateOf(false) }
+    val colors = MaterialTheme.colorScheme
+    val shape = RoundedCornerShape(14.dp)
+    val border = BorderStroke(1.dp, colors.outlineVariant.copy(alpha = .72f))
     fun put(name: String, value: String) {
         val next = BionicEnv.parse(env)
         next[name] = value.filterNot { it.isWhitespace() }
         onChange(BionicEnv.join(next))
     }
 
-    DeckNote("Environment variables (shortcut env overrides these)")
-    for ((name, value) in vars) {
-        val known = ENV_VAR_SPECS[name]
-        when (known?.kind) {
-            EnvVarKind.CHECK -> DeckToggleRow(name, null, value == known.options[1]) { put(name, known.options[if (it) 1 else 0]) }
-            EnvVarKind.SELECT -> DeckChoiceRow(name, null, known.options.map { it to it }, value) { put(name, it) }
-            EnvVarKind.MULTI -> {
-                val on = value.split(',').filter { it.isNotEmpty() }
-                DeckActionRow(name, value.ifEmpty { "-" }, if (expanded == name) "Close" else "Choose") {
-                    expanded = if (expanded == name) "" else name
-                }
-                if (expanded == name) for (option in (known.options + on).distinct()) {
-                    DeckToggleRow("  $option", null, option in on) { checked ->
-                        put(name, (if (checked) on + option else on - option).joinToString(","))
+    Column(Modifier.fillMaxWidth(), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+        Surface(Modifier.fillMaxWidth(), shape = shape, color = colors.surface, border = border) {
+            Column {
+                if (vars.isEmpty()) Text("No environment variables added", Modifier.padding(14.dp), color = colors.onSurfaceVariant)
+                vars.entries.forEachIndexed { index, (name, value) ->
+                    key(name) { EnvVarRow(name, value, { put(name, it) }) { onChange(BionicEnv.join(vars - name)) } }
+                    if (index != vars.size - 1) {
+                        HorizontalDivider(Modifier.padding(horizontal = 14.dp), color = colors.outlineVariant.copy(alpha = .52f))
                     }
                 }
             }
-            else -> DeckTextRow(name, value, number = known?.kind == EnvVarKind.NUMBER) { put(name, it) }
+        }
+        OutlinedButton(onClick = { addOpen = true }, modifier = Modifier.fillMaxWidth()) {
+            Icon(Icons.Outlined.Add, null, Modifier.size(18.dp))
+            Spacer(Modifier.size(7.dp))
+            Text("Add variable")
         }
     }
-    DeckChoiceRow(
-        "Add variable", null,
-        listOf("" to "Select") + ENV_VAR_SPECS.keys.filter { it !in vars }.map { it to it }, "",
-    ) { name ->
-        val known = ENV_VAR_SPECS[name] ?: return@DeckChoiceRow
-        put(name, if (known.kind == EnvVarKind.CHECK || known.kind == EnvVarKind.SELECT) known.options[0] else "")
+    if (addOpen) AddEnvVarDialog(vars.keys, onDismiss = { addOpen = false }) { name, initial -> put(name, initial); addOpen = false }
+}
+
+@Composable
+private fun EnvVarRow(name: String, value: String, onValue: (String) -> Unit, onRemove: () -> Unit) {
+    val spec = ENV_VAR_SPECS[name] ?: EnvVarSpec(EnvVarKind.TEXT)
+    Column(Modifier.fillMaxWidth().padding(vertical = 5.dp)) {
+        Row(Modifier.fillMaxWidth().padding(start = 14.dp, end = 4.dp), verticalAlignment = Alignment.CenterVertically) {
+            Text(name, Modifier.weight(1f), fontWeight = FontWeight.SemiBold, color = MaterialTheme.colorScheme.onSurface)
+            IconButton(onClick = onRemove) { Icon(Icons.Outlined.DeleteOutline, "Remove $name") }
+        }
+        when (spec.kind) {
+            EnvVarKind.CHECK -> Row(Modifier.fillMaxWidth().padding(horizontal = 14.dp), verticalAlignment = Alignment.CenterVertically) {
+                Text(value, Modifier.weight(1f), style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+                Switch(value == spec.options[1], { onValue(spec.options[if (it) 1 else 0]) })
+            }
+            EnvVarKind.SELECT -> EnvDropdown("Value", value.ifBlank { spec.options.first() }, spec.options, onValue)
+            EnvVarKind.MULTI -> EnvMultiChoice(spec.options, value, onValue)
+            EnvVarKind.NUMBER, EnvVarKind.TEXT -> OutlinedTextField(
+                value = value,
+                onValueChange = { onValue(if (spec.kind == EnvVarKind.NUMBER) it.filter(Char::isDigit) else it) },
+                label = { Text("Value") },
+                singleLine = true,
+                keyboardOptions = KeyboardOptions(keyboardType = if (spec.kind == EnvVarKind.NUMBER) KeyboardType.Number else KeyboardType.Text),
+                shape = RoundedCornerShape(10.dp),
+                modifier = Modifier.fillMaxWidth().padding(horizontal = 12.dp, vertical = 8.dp),
+            )
+        }
     }
-    DeckChoiceRow(
-        "Remove variable", null, listOf("" to "Select") + vars.keys.map { it to it }, "",
-    ) { name -> if (name.isNotEmpty()) onChange(BionicEnv.join(vars - name)) }
-    DeckTextRow("All variables", env, "KEY=value separated by spaces; custom names are allowed.", multiline = true) { onChange(it.trim()) }
-    DeckActionRow("Winlator defaults", "Replace the list with Winlator's default variables.", "Restore") { onChange(BionicEnv.DEFAULT) }
+}
+
+/** Baris "label di atas, nilai di bawah, panah" yang membuka menu, seperti SettingChoice Winlator. */
+@Composable
+private fun EnvDropdown(label: String, selected: String, options: List<String>, onPick: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Box(Modifier.fillMaxWidth()) {
+        Row(Modifier.fillMaxWidth().clickable { open = true }.padding(horizontal = 14.dp, vertical = 11.dp), verticalAlignment = Alignment.CenterVertically) {
+            Column(Modifier.weight(1f)) {
+                Text(label, style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+                Text(selected, style = MaterialTheme.typography.titleMedium, color = MaterialTheme.colorScheme.onSurface)
+            }
+            Icon(Icons.Outlined.KeyboardArrowDown, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        DropdownMenu(open, { open = false }, Modifier.heightIn(max = 360.dp)) {
+            options.forEach { option ->
+                DropdownMenuItem(text = { Text(option) }, onClick = { open = false; onPick(option) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun EnvMultiChoice(options: List<String>, value: String, onValue: (String) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    Column(Modifier.fillMaxWidth().clickable { open = true }.padding(horizontal = 14.dp, vertical = 9.dp)) {
+        Text("Value", style = MaterialTheme.typography.labelLarge, color = MaterialTheme.colorScheme.onSurfaceVariant)
+        Text(value.ifBlank { "None" }, style = MaterialTheme.typography.bodyLarge, color = MaterialTheme.colorScheme.onSurface)
+    }
+    if (!open) return
+    val selected = remember { mutableStateListOf<String>().apply { addAll(value.split(',').filter { it.isNotEmpty() }) } }
+    AlertDialog(
+        onDismissRequest = { open = false },
+        confirmButton = { TextButton(onClick = { onValue(selected.joinToString(",")); open = false }) { Text("Done") } },
+        dismissButton = { TextButton(onClick = { open = false }) { Text("Cancel") } },
+        title = { ImmersiveWindow(); Text("Select values") },
+        text = {
+            LazyColumn(Modifier.heightIn(max = 420.dp)) {
+                // nilai tersimpan di luar daftar tetap tampil supaya tidak hilang
+                items((options + selected).distinct()) { option ->
+                    Row(Modifier.fillMaxWidth().padding(vertical = 3.dp), verticalAlignment = Alignment.CenterVertically) {
+                        Checkbox(option in selected, { on -> if (on) selected.add(option) else selected.remove(option) })
+                        Text(option, Modifier.weight(1f))
+                    }
+                }
+            }
+        },
+    )
+}
+
+@Composable
+private fun AddEnvVarDialog(existing: Set<String>, onDismiss: () -> Unit, onAdd: (String, String) -> Unit) {
+    val available = ENV_VAR_SPECS.keys.filter { it !in existing }
+    var selected by remember { mutableStateOf(available.firstOrNull() ?: CUSTOM) }
+    var custom by remember { mutableStateOf("") }
+    val name = if (selected == CUSTOM) custom.trim().replace(" ", "").replace("=", "") else selected
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        confirmButton = {
+            TextButton(enabled = name.isNotEmpty() && name !in existing, onClick = {
+                val spec = ENV_VAR_SPECS[name]
+                val initial = if (spec?.kind == EnvVarKind.CHECK || spec?.kind == EnvVarKind.SELECT) spec.options.first() else ""
+                onAdd(name, initial)
+            }) { Text("Add") }
+        },
+        dismissButton = { TextButton(onClick = onDismiss) { Text("Cancel") } },
+        title = { ImmersiveWindow(); Text("Add environment variable") },
+        text = {
+            Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                EnvDropdown("Variable", selected, available + CUSTOM) { selected = it }
+                if (selected == CUSTOM) OutlinedTextField(custom, { custom = it }, label = { Text("Name") }, singleLine = true)
+            }
+        },
+    )
 }

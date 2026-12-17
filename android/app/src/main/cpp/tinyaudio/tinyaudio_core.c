@@ -189,7 +189,7 @@ static void accept_new(ta_server *s)
         if (fd < 0) return;
         client_t *slot = NULL;
         for (int i = 0; i < MAX_CLIENTS; i++)
-            if (atomic_load(&s->c[i].state) == SLOT_FREE) { slot = &s->c[i]; break; }
+            if (atomic_load(&s->c[i].state) == SLOT_FREE && s->c[i].fd < 0) { slot = &s->c[i]; break; }
         if (!slot) { close(fd); continue; }
         slot_reset(slot);
         slot->fd = fd;
@@ -405,6 +405,16 @@ int ta_server_pump(ta_server *s, int timeout_ms)
         if (!c->bridge || tnow - c->last_rx < 1500) active++;
     }
     return active;
+}
+
+/* Slot SLOT_CLOSING biasanya dibebaskan callback audio. Tanpa stream tidak ada callback: sesudah 8 buka-tutup (Wine
+ * memeriksa perangkat, Stop/Reset) semua slot penuh, sambungan baru ditolak, stream tak pernah dibuka lagi. */
+void ta_server_reap(ta_server *s)
+{
+    for (int i = 0; i < MAX_CLIENTS; i++) {
+        int st = SLOT_CLOSING;
+        atomic_compare_exchange_strong(&s->c[i].state, &st, SLOT_DONE);
+    }
 }
 
 /* ------------------------------------------------------------------ audio callback */

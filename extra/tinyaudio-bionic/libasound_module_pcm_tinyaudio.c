@@ -49,6 +49,7 @@ typedef struct {
     int tfd;                  /* timerfd: dasar poll untuk ALSA */
     uint64_t written;         /* frame yang sudah ditulis aplikasi sejak prepare */
     uint64_t consumed;        /* frame yang dianggap sudah diputar (monoton) */
+    uint64_t reported;        /* posisi yang sudah dilaporkan ke ALSA (lihat ta_pointer) */
     uint64_t base;            /* consumed = base + ack saat tersambung */
     uint64_t ack;             /* rekaman terakhir dari server */
     uint8_t ackbuf[8];
@@ -176,7 +177,16 @@ static snd_pcm_sframes_t ta_pointer(snd_pcm_ioplug_t *io)
     ta_t *t = io->private_data;
     ta_clear_timer(t);
     ta_update(t);
-    return (snd_pcm_sframes_t)(t->consumed % io->buffer_size);
+    /* ALSA menghitung kemajuan dari selisih posisi MODULO buffer_size: maju tepat satu buffer penuh (buffer terisi penuh
+     * lalu habis diputar saat game tersendat) terbaca 0. Buffer dianggap tetap penuh, aplikasi berhenti menulis, dan
+     * suara hilang permanen. Maka satu kali lapor paling jauh buffer_size - 1; sisanya dilaporkan pada panggilan berikut. */
+    uint64_t step = t->consumed - t->reported;
+    if (step >= io->buffer_size) step = io->buffer_size - 1;
+    /* jangan melewati posisi tulis ALSA: setelah rewind, server masih memutar data yang sudah ditarik kembali */
+    uint64_t appl = io->appl_ptr;
+    if (t->reported + step > appl) step = appl > t->reported ? appl - t->reported : 0;
+    t->reported += step;
+    return (snd_pcm_sframes_t)(t->reported % io->buffer_size);
 }
 
 static snd_pcm_sframes_t ta_transfer(snd_pcm_ioplug_t *io, const snd_pcm_channel_area_t *areas,
@@ -185,8 +195,14 @@ static snd_pcm_sframes_t ta_transfer(snd_pcm_ioplug_t *io, const snd_pcm_channel
     ta_t *t = io->private_data;
     const char *src = (const char *)areas->addr + (areas->first + areas->step * offset) / 8;
     if (t->sock < 0) ta_update(t);          /* kesempatan menyambung lagi */
-    if (t->sock >= 0 && send_all(t, src, size * t->frame_bytes) < 0) ta_enter_sim(t);
-    t->written += size;
+    /* winealsa memanggil snd_pcm_rewind() saat AudioClient Stop lalu menulis ulang data yang sama. Data itu sudah ada di
+     * server; bila dikirim dan dihitung lagi, posisi putar mendahului posisi tulis ALSA dan aliran macet. */
+    uint64_t appl = io->appl_ptr;
+    snd_pcm_uframes_t skip = 0;
+    if (t->written > appl) skip = t->written - appl < size ? (snd_pcm_uframes_t)(t->written - appl) : size;
+    if (t->sock >= 0 && size > skip && send_all(t, src + skip * t->frame_bytes, (size - skip) * t->frame_bytes) < 0)
+        ta_enter_sim(t);
+    t->written += size - skip;
     return (snd_pcm_sframes_t)size;
 }
 
@@ -194,7 +210,7 @@ static int ta_prepare(snd_pcm_ioplug_t *io)
 {
     ta_t *t = io->private_data;
     ta_close_sock(t);
-    t->written = t->consumed = t->base = t->ack = 0;
+    t->written = t->consumed = t->reported = t->base = t->ack = 0;
     t->frame_bytes = io->channels * (io->format == SND_PCM_FORMAT_FLOAT_LE ? 4 : 2);
     t->prepared = 1;
     t->sim_c0 = 0;

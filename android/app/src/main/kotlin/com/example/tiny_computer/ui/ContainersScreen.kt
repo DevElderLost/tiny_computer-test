@@ -1,5 +1,22 @@
 package com.example.tiny_computer.ui
 
+import androidx.compose.material.icons.filled.Build
+import androidx.compose.material.icons.filled.Code
+import androidx.compose.material.icons.filled.VolumeUp
+import androidx.compose.material.icons.filled.SportsEsports
+import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Monitor
+import androidx.compose.material.icons.filled.Memory
+import androidx.compose.material.icons.filled.Tune
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.runtime.key
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.FilterChip
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
@@ -47,24 +64,19 @@ fun ContainersScreen(onRunApp: (String) -> Unit = {}) {
     var components by rememberSaveable { mutableStateOf(false) }
     val id = selected?.takeIf { BionicContainers.exists(ctx, it) }
 
-    Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+    if (!components && id != null) {
+        ContainerDetail(
+            id,
+            onBack = { selected = null; rev++ },
+            onDelete = { confirmDelete = BionicContainers.list(ctx).firstOrNull { it.id == id } },
+        )
+    } else Column(Modifier.fillMaxSize().verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
         if (components) {
             Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
                 DeckHeaderIconAction(Icons.Filled.ArrowBack, "Back to container list") { components = false; rev++ }
                 ScreenTitle("Components", "Install and delete Proton, DXVK, VKD3D, emulators and drivers")
             }
             ComponentsScreen()
-        } else if (id != null) {
-            Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 12.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
-                DeckHeaderIconAction(Icons.Filled.ArrowBack, "Back to container list") { selected = null; rev++ }
-                ScreenTitle("Container settings", BionicContainers.name(ctx, id))
-                if (id != BionicContainers.DEFAULT) {
-                    DeckHeaderIconAction(Icons.Filled.Delete, "Delete container") {
-                        confirmDelete = BionicContainers.list(ctx).firstOrNull { it.id == id }
-                    }
-                }
-            }
-            BionicContainerSettings(id) { selected = null; rev++ }
         } else {
             ScreenTitle("Containers", "Bionic Wine containers: separate prefix and Proton for each")
             BionicCoreGroup()
@@ -114,5 +126,62 @@ fun ContainersScreen(onRunApp: (String) -> Unit = {}) {
             },
             dismissButton = { TextButton(onClick = { confirmDelete = null }) { Text("Cancel") } },
         )
+    }
+}
+
+private class ContainerTab(val section: BionicSection, val title: String, val icon: ImageVector)
+
+private val CONTAINER_TABS = listOf(
+    ContainerTab(BionicSection.GENERAL, "General", Icons.Filled.Tune),
+    ContainerTab(BionicSection.EMULATION, "Emulation", Icons.Filled.Memory),
+    ContainerTab(BionicSection.VIDEO, "Graphics", Icons.Filled.Monitor),
+    ContainerTab(BionicSection.COMPONENTS, "Components", Icons.Filled.Extension),
+    ContainerTab(BionicSection.CONTROLLER, "Input", Icons.Filled.SportsEsports),
+    ContainerTab(BionicSection.AUDIO, "Audio", Icons.Filled.VolumeUp),
+    ContainerTab(BionicSection.ENVIRONMENT, "Environment", Icons.Filled.Code),
+    ContainerTab(BionicSection.ADVANCED, "Advanced", Icons.Filled.Build),
+)
+
+/** Setelan satu container dengan rel tab: di samping (lanskap) atau deretan chip di atas (potret). */
+@Composable
+private fun ContainerDetail(id: String, onBack: () -> Unit, onDelete: () -> Unit) {
+    val ctx = LocalContext.current
+    var index by rememberSaveable(id) { mutableIntStateOf(0) }
+    val tab = CONTAINER_TABS[index.coerceIn(CONTAINER_TABS.indices)]
+    val content: @Composable (Modifier) -> Unit = { modifier ->
+        // key: tiap tab mulai dari atas dan membaca ulang setelan tersimpan
+        key(id, tab.section) {
+            Column(modifier.verticalScroll(rememberScrollState()).padding(bottom = 24.dp)) {
+                BionicContainerSettings(id, onBack, section = tab.section)
+            }
+        }
+    }
+    Column(Modifier.fillMaxSize()) {
+        Row(Modifier.fillMaxWidth().padding(start = 16.dp, top = 8.dp, end = 16.dp), verticalAlignment = Alignment.CenterVertically) {
+            DeckHeaderIconAction(Icons.Filled.ArrowBack, "Back to container list", onBack)
+            Text(
+                BionicContainers.name(ctx, id), Modifier.weight(1f).padding(start = 12.dp),
+                style = MaterialTheme.typography.titleLarge, color = MaterialTheme.colorScheme.onSurface,
+            )
+            if (id != BionicContainers.DEFAULT) DeckHeaderIconAction(Icons.Filled.Delete, "Delete container", onDelete)
+        }
+        if (isLandscape()) {
+            Row(Modifier.fillMaxWidth().weight(1f)) {
+                Column(Modifier.width(172.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(8.dp)) {
+                    CONTAINER_TABS.forEachIndexed { i, t ->
+                        RailTabItem(RailTab(i, t.title, t.icon), i == index) { index = i }
+                    }
+                }
+                Box(Modifier.width(1.dp).fillMaxHeight().background(LocalPalette.current.line))
+                content(Modifier.weight(1f).fillMaxHeight())
+            }
+        } else {
+            Row(Modifier.fillMaxWidth().horizontalScroll(rememberScrollState()).padding(horizontal = 12.dp, vertical = 6.dp)) {
+                CONTAINER_TABS.forEachIndexed { i, t ->
+                    FilterChip(i == index, { index = i }, { Text(t.title) }, Modifier.padding(horizontal = 4.dp))
+                }
+            }
+            content(Modifier.fillMaxWidth().weight(1f))
+        }
     }
 }

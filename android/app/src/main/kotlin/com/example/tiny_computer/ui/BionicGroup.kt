@@ -1,5 +1,10 @@
 package com.example.tiny_computer.ui
 
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.Column
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
@@ -73,15 +78,24 @@ fun BionicCoreGroup() {
     }
 }
 
+/** Bagian setelan yang ditampilkan (dialog Shortcut membaginya per tab). */
+enum class BionicSection {
+    /** Semua setelan. */ ALL,
+    /** Semua kecuali audio dan controller (tab Graphics di dialog Shortcut). */ GRAPHICS,
+    GENERAL, EMULATION, VIDEO, COMPONENTS, CONTROLLER, AUDIO, ENVIRONMENT, ADVANCED,
+}
+
 /**
  * Setelan satu container Wine bionic (Proton, prefix, DXVK/VKD3D, emulator x86, Turnip, FEX, grafis). Dipakai di tab Containers
  * saat ikon setelan sebuah container ditekan. [onDeleted] dipanggil setelah container dihapus.
  */
 @Composable
-fun BionicContainerSettings(id: String, onDeleted: () -> Unit) {
+fun BionicContainerSettings(id: String, onDeleted: () -> Unit, appId: String? = null, section: BionicSection = BionicSection.ALL) {
+    fun show(part: BionicSection) = section == BionicSection.ALL || section == part ||
+        (section == BionicSection.GRAPHICS && part != BionicSection.AUDIO && part != BionicSection.CONTROLLER)
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
-    val bc = remember(id) { BionicSettings(id) }
+    val bc = remember(id, appId) { BionicSettings(id, appId) }
     var tool by remember { mutableStateOf(BionicWine.toolDir(ctx)?.name) }
     var busy by remember { mutableStateOf<String?>(null) }
     var error by remember { mutableStateOf<String?>(null) }
@@ -138,8 +152,13 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit) {
     var oboeBuf by remember { mutableStateOf(bc.oboeBuffer) }
     var pulseLat by remember { mutableStateOf(bc.pulseLatency) }
 
+    if (section == BionicSection.ENVIRONMENT) {
+        Column(Modifier.fillMaxWidth().padding(16.dp)) { BionicEnvEditor(envVars) { envVars = it; bc.envVars = it } }
+        return
+    }
+
     DeckGroup(
-        if (id == BionicContainers.DEFAULT) "Container Default" else "Container: $name",
+        if (appId != null) "Wine bionic (this shortcut)" else if (id == BionicContainers.DEFAULT) "Container Default" else "Container: $name",
         help = "Each container has its own Wine prefix and picks its own Proton, DXVK/VKD3D, x86 emulator, Turnip and graphics options. " +
             "Imported packages (Proton, DXVK, etc.) are shared; the selection here applies only to this container. " +
             "Shortcuts pick a container in the Shortcut settings.",
@@ -147,7 +166,7 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit) {
         if (tool == null) DeckNote("The bionic Wine core is not installed yet. Install it first from the Core card above the container list.")
         busy?.let { DeckInfoRow("Proses", it) }
         error?.let { DeckNote("Failed: $it") }
-        if (id != BionicContainers.DEFAULT) {
+        if (appId == null && id != BionicContainers.DEFAULT) {
             DeckTextRow("Container name", name) { v ->
                 val n = v.trim()
                 if (n.isNotEmpty()) { BionicContainers.rename(ctx, id, n); name = BionicContainers.name(ctx, id) }
@@ -156,10 +175,11 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit) {
         if (bc.wineImport.isEmpty() && !bundledWine) {
             DeckNote("This container has no Proton yet: install a Proton in Components, then select it below. Without it the shortcut does not use bionic Wine.")
         }
+        if (show(BionicSection.GENERAL)) {
             DeckChoiceRow(
-                "Jalur grafis", null,
+                "Graphics path", null,
                 listOf(
-                    BionicWine.GFX_WAYLAND to "Wayland langsung",
+                    BionicWine.GFX_WAYLAND to "Direct Wayland",
                     BionicWine.GFX_ZINK to "Zink (WineD3D, X11)",
                     BionicWine.GFX_VORTEK to if (vortekOk) "Vortek" else "Vortek (no bionic client yet)",
                 ),
@@ -168,10 +188,12 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit) {
             if (gfx == BionicWine.GFX_VORTEK && !vortekOk) {
                 DeckNote("Bionic Vortek client not found (files/bionic/vortek/libvulkan_vortek.so). The launch falls back to the Wayland path.")
             }
-            DeckChoiceRow(
+            if (appId == null) DeckChoiceRow(
                 "Proton", "Proton used by this container (imported packages are shared by all containers; the prefix belongs to the container).",
                 listOf("" to if (bundledWine) "DroidDeck default (old package)" else "— not selected —") + wines.map { it to it }, wineSel,
             ) { wineSel = it; bc.wineImport = it }
+        }
+        if (show(BionicSection.EMULATION)) {
             DeckChoiceRow(
                 "FEX", "Overwrites libarm64ecfex.dll and libwow64fex.dll.",
                 listOf("" to if (bundledWine) "Default" else "None (use another emulator)") + fexes.map { it to it }, fexSel,
@@ -195,6 +217,8 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit) {
                     BionicFex.MAX_INST.map { it to it.toString() }, fexOpts.maxInst,
                 ) { set(fexOpts.copy(maxInst = it)) }
             }
+        }
+        if (show(BionicSection.VIDEO)) {
             DeckChoiceRow(
                 "DXVK (DX8–11)", null,
                 listOf("" to if (bundledWine) "Default" else "None (WineD3D)") + dxvks.map { it to it }, dxvkSel,
@@ -210,6 +234,8 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit) {
                 listOf("" to "Auto") + turnips.map { it to VulkanDrivers.label(ctx, it, false) },
                 if (turnipSel in turnips) turnipSel else "",
             ) { turnipSel = it; bc.turnip = it }
+        }
+        if (show(BionicSection.EMULATION)) {
             DeckChoiceRow(
                 "x86 emulator",
                 "FEX (64 and 32-bit), Box (32-bit only, FEX stays for 64-bit) or Cross86 (both). Install packages in Components.",
@@ -237,6 +263,8 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit) {
                     "aggressive" to "Aggressive (stop services)"),
                 startup,
             ) { startup = it; bc.startup = it }
+        }
+        if (show(BionicSection.COMPONENTS)) {
             DeckNote("Windows components (on = native Windows DLLs, off = Wine builtin)")
             val comps = remember { WinComponents.available(ctx) }
             if (comps.isEmpty()) DeckNote("This APK has no assets/wincomponents.")
@@ -247,14 +275,16 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit) {
                     bc.winComponents = winComp
                 }
             }
+        }
+        if (show(BionicSection.VIDEO)) {
             DeckToggleRow(
-                "Sync Frame (Wayland langsung)",
+                "Sync Frame (direct Wayland)",
                 "WSI waits for the GPU to finish before handing over the frame (MESA_VK_WSI_DEBUG=forcesync). Prevents half-rendered/flickering frames " +
                     "on kernels without dma-buf sync. Shortcut env TINY_BIONIC_FORCESYNC=0/1 overrides.",
                 wlForceSync,
             ) { wlForceSync = it; bc.waylandForceSync = it }
             DeckToggleRow(
-                "Zero-copy (Wayland langsung)",
+                "Zero-copy (direct Wayland)",
                 "Game buffers go straight to the display layer without a compositor copy. Applies on the next launch; screen effects (upscaler, CAS) " +
                     "block this path. Shortcut env TINY_BIONIC_ZEROCOPY=0/1 overrides.",
                 wlZeroCopy,
@@ -302,6 +332,8 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit) {
             glDrv,
         ) { glDrv = it; bc.glDriver = it }
         DeckToggleRow("NTSYNC (user-space)", "WINENTSYNC=1: Wine NT sync in user space (Android has no /dev/ntsync). Default on.", ntsync) { ntsync = it; bc.ntsync = it }
+        }
+        if (show(BionicSection.CONTROLLER)) {
         DeckChoiceRow(
             "Controller backend (winebus)",
             "Which Wine bus reads the virtual pad. Auto = Wine default (SDL + evdev + hidraw). evdev = /dev/input only. hidraw = /dev/hidraw* only (Steam Deck pad mode). " +
@@ -322,10 +354,14 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit) {
             xinputExcl,
             enabled = xinputOn,
         ) { xinputExcl = it; bc.exclusiveXInput = it }
+        }
+        if (show(BionicSection.ADVANCED)) {
         DeckChoiceRow(
             "Wine log level", "Less logging is lighter: Off = WINEDEBUG=-all. Crash map adds +seh +loaddll (heavy). Default: errors + waylanddrv warnings. Shortcut env WINEDEBUG=... overrides.",
             listOf("" to "Default", "off" to "Off (-all)", "errors" to "Errors only", "crash" to "Crash map (+seh,+loaddll)"), wineDebug,
         ) { wineDebug = it; bc.wineDebug = it }
+        }
+        if (show(BionicSection.AUDIO)) {
         DeckChoiceRow(
             "Audio driver",
             "Direct Sound: winealsa -> ALSA tinyaudio plugin -> AAudio in the app (low latency, microphone support). " +
@@ -362,9 +398,12 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit) {
             listOf(0 to "Default") + listOf(20, 30, 40, 60, 80, 120).map { it to "$it ms" },
             audioBuf,
         ) { audioBuf = it; bc.audioBufferMs = it }
+        }
+        if (show(BionicSection.ENVIRONMENT)) {
         BionicEnvEditor(envVars) { envVars = it; bc.envVars = it }
+        }
         note?.let { DeckNote(it) }
-        DeckActionRow("Reset prefix", "Deletes this container's prefix (its game data is lost); it is recreated on the next launch.", "Reset") {
+        if (appId == null && show(BionicSection.ADVANCED)) DeckActionRow("Reset prefix", "Deletes this container's prefix (its game data is lost); it is recreated on the next launch.", "Reset") {
             if (busy != null) return@DeckActionRow
             scope.launch { withContext(Dispatchers.IO) { BionicContainers.resetPrefix(ctx, id) } }
         }
