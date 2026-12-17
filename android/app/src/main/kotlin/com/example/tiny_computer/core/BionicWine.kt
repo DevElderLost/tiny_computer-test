@@ -518,7 +518,7 @@ object BionicWine {
     fun preparePrefix(ctx: Context, appId: String): Boolean {
         val status = File(ctx.cacheDir, "bionic-prepare.status").apply { delete() }
         val script = hostScript(ctx, appId, false, status) ?: return true
-        TaskProgress.begin("Preparing Wine prefix", delayMs = 400)
+        TaskProgress.begin("Preparing Wine prefix", delayMs = 400, tag = TaskProgress.PREFIX)
         try {
             val p = ProcessBuilder("/system/bin/sh", "-c", script).redirectErrorStream(true).start()
             // keluaran skrip dibuang (log ada di berkas log skrip); dibaca terus supaya pipa tidak penuh

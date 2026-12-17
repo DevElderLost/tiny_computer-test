@@ -47,6 +47,7 @@ import androidx.compose.ui.unit.sp
 import com.example.tiny_computer.R
 import com.example.tiny_computer.core.Rootfs
 import com.example.tiny_computer.core.Startup
+import com.example.tiny_computer.core.TaskProgress
 import kotlinx.coroutines.delay
 
 /**
@@ -159,6 +160,36 @@ fun AppProgressOverlay(stopping: Boolean, stage: Int) {
                 modifier = Modifier.padding(top = 6.dp).widthIn(max = 520.dp),
             )
             LoadSegments(keys.size, active, -1, Modifier.padding(top = 18.dp))
+        }
+    }
+}
+
+/** Persiapan prefix Wine sebelum layar aplikasi dibuka: tampilan sama dengan [AppProgressOverlay], tahap pertama terisi persen. */
+@Composable
+fun PrefixProgressOverlay() {
+    val colors = MaterialTheme.colorScheme
+    val percent = TaskProgress.percent
+    val step = TaskProgress.step.ifEmpty { stringResource(R.string.tc_app_stage_prepare) }
+    Box(
+        Modifier.fillMaxSize().background(colors.background)
+            .clickable(interactionSource = remember { MutableInteractionSource() }, indication = null) {}
+            .systemBarsPadding(),
+    ) {
+        Column(
+            horizontalAlignment = Alignment.CenterHorizontally,
+            modifier = Modifier.align(Alignment.Center).padding(horizontal = 32.dp, vertical = 24.dp),
+        ) {
+            Text(
+                stringResource(R.string.tc_app_start_title), fontSize = 20.sp, fontWeight = FontWeight.SemiBold,
+                color = colors.onBackground, textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+            )
+            Text(
+                if (percent >= 0) stringResource(R.string.tc_start_detail_percent, step, percent) else step,
+                fontSize = 14.sp, lineHeight = 20.sp, color = colors.onSurfaceVariant,
+                textAlign = TextAlign.Center, maxLines = 2, overflow = TextOverflow.Ellipsis,
+                modifier = Modifier.padding(top = 6.dp).widthIn(max = 520.dp),
+            )
+            LoadSegments(3, 0, percent, Modifier.padding(top = 18.dp))
         }
     }
 }
