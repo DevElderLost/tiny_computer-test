@@ -500,12 +500,17 @@ private fun AppSettingsDialog(app: DesktopApps.App, onRemoved: () -> Unit, onSho
     val containerId = s.bionicContainer.takeIf { BionicContainers.exists(ctx, it) } ?: BionicContainers.list(ctx).firstOrNull()?.id
     @Composable
     fun Bionic(section: BionicSection) = key(containerId, bionicRev) {
-        if (containerId == null) { DeckNote("No container yet. Create one in the Containers tab to use bionic Wine."); return@key }
-        BionicContainerSettings(containerId, {}, app.id, section)
-        Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
-            DeckButton("Use container settings (all tabs)", Modifier.weight(1f), primary = false) {
-                TinyPrefs.removeKeys("bsc.${app.id}.")
-                bionicRev++
+        // tanpa `return@key`: return non-lokal dari lambda inline Composable membuat R8 gagal
+        // ("Method name '<anonymous>' ... cannot be represented in dex format")
+        if (containerId == null) {
+            DeckNote("No container yet. Create one in the Containers tab to use bionic Wine.")
+        } else {
+            BionicContainerSettings(containerId, {}, app.id, section)
+            Row(Modifier.fillMaxWidth().padding(horizontal = 16.dp, vertical = 8.dp)) {
+                DeckButton("Use container settings (all tabs)", Modifier.weight(1f), primary = false) {
+                    TinyPrefs.removeKeys("bsc.${app.id}.")
+                    bionicRev++
+                }
             }
         }
     }
