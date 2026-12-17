@@ -357,10 +357,8 @@ fi
 case "${TINY_BIONIC_XINPUT:-on}" in off|0|false|no) XIN=off ;; *) XIN=on ;; esac
 case "${TINY_BIONIC_XINPUT_EXCLUSIVE:-0}" in 1|on|true|yes) XEXCL=1 ;; *) XEXCL=0 ;; esac
 [ "$XIN" = off ] && XEXCL=0
-if [ "$XIN" = off ]; then
-  # SDL tidak lagi menganggap pad X360 sebagai game controller: winebus membuatnya HID biasa, tanpa perangkat winexinput (IG_)
-  export SDL_GAMECONTROLLER_IGNORE_DEVICES="${SDL_GAMECONTROLLER_IGNORE_DEVICES:+$SDL_GAMECONTROLLER_IGNORE_DEVICES,}0x045e/0x028e"
-fi
+# XInput mati cukup lewat registry winebus "Map Controllers"=0. SDL_GAMECONTROLLER_IGNORE_DEVICES JANGAN dipakai: SDL2
+# membuang perangkat di daftar itu seluruhnya, sehingga pad hilang juga dari DirectInput.
 echo "pad: backend=$PADBACKEND xinput=$XIN xinput-eksklusif=$XEXCL"
 PRELOAD=$PACK/preload/libexecshim.so:$PACK/preload/libnotag.so:$FAKEINPUT
 if [ "$WD" = "$F" ]; then
@@ -767,14 +765,18 @@ pad_del() { printf '"%s"=-\r\n' "$1"; }
 apply_pad() {
   [ -f "$COMPAT/pfx/system.reg" ] || return 0
   want="$PADBACKEND|$XIN|$XEXCL"
-  [ "$PADBACKEND" = evdev ] && want="$want|nosdl"  # paksa tulis ulang registry lama (SDL masih aktif)
+  # Proton impor: backend UDEV winebus menyerahkan pad Xbox 360 (045e:028e) dari /dev/input ke backend lain
+  # ("deferring ... to a different backend"), jadi evdev HANYA terbaca lewat SDL. Wine bawaan core tetap tanpa SDL.
+  EVSDL=0
+  [ "$WD" = "$F" ] || EVSDL=1
+  [ "$PADBACKEND" = evdev ] && want="$want|sdl=$EVSDL"  # penanda baru memaksa registry lama ditulis ulang
   if [ "$(cat "$COMPAT/.tiny-pad" 2>/dev/null)" = "$want" ]; then echo "pad: registry sudah $want"; return 0; fi
   # tidak ada yang diubah dari bawaan dan tidak pernah ditulis: tidak perlu menyalakan wine hanya untuk menghapus kunci
   if [ "$want" = "auto|on|0" ] && [ ! -f "$COMPAT/.tiny-pad" ]; then return 0; fi
   {
     printf 'Windows Registry Editor Version 5.00\r\n\r\n[HKEY_LOCAL_MACHINE\\System\\CurrentControlSet\\Services\\winebus]\r\n'
     case "$PADBACKEND" in
-      evdev)  pad_dw DisableHidraw 1; pad_dw DisableInput 0; pad_dw "Enable SDL" 0 ;;
+      evdev)  pad_dw DisableHidraw 1; pad_dw DisableInput 0; pad_dw "Enable SDL" $EVSDL ;;
       hidraw) pad_dw DisableHidraw 0; pad_dw DisableInput 1; pad_dw "Enable SDL" 0 ;;
       sdl)    pad_dw DisableHidraw 1; pad_dw DisableInput 1; pad_dw "Enable SDL" 1 ;;
       *)      pad_del DisableHidraw; pad_del DisableInput; pad_del "Enable SDL" ;;
