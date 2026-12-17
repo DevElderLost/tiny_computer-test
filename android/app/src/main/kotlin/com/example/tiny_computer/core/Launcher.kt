@@ -1301,6 +1301,17 @@ fi
     fun launchApp(ctx: Context, appId: String) {
         val app = ctx.applicationContext
         val ticket = epoch
+        // Shortcut yang sama diminta dua kali (ketukan ganda / onNewIntent): jangan jalankan instance Wine kedua.
+        // Dua skrip di satu prefix berebut system.reg dan game berjalan dobel (boros RAM/GPU).
+        val request = appId to ticket
+        synchronized(launchGuard) {
+            val running = appId == bionicAppId && bionicProc?.isAlive == true && appPhase != AppPhase.STOPPING
+            if (running || request in pendingLaunches) {
+                LaunchLog.write(appSessionLog, "launch", "permintaan ganda untuk $appId diabaikan")
+                return
+            }
+            pendingLaunches.add(request)
+        }
         // layar progres langsung tampil, bahkan sebelum thread latar sempat berjalan
         appStage = 0
         appClosing = false
@@ -1318,6 +1329,7 @@ fi
                         }
                 }
             }
+            synchronized(launchGuard) { pendingLaunches.remove(request) }
         }, "tiny-shortcut").start()
     }
 
@@ -1450,6 +1462,11 @@ fi
 
     /** Proses Wine bionic terakhir; saat berakhir, mik side panel dilepas. */
     @Volatile private var bionicProc: Process? = null
+    @Volatile private var bionicAppId: String? = null
+
+    /** Permintaan peluncuran (appId, epoch) yang belum selesai diproses; dijaga [launchGuard]. */
+    private val launchGuard = Any()
+    private val pendingLaunches = HashSet<Pair<String, Int>>()
 
     private fun launchAppLocked(ctx: Context, appId: String) {
         val myEpoch = epoch
@@ -1594,7 +1611,10 @@ fi
             LaunchLog.write(appLog, "launch", "Wine bionic (${BionicContainers.forApp(ctx, appId).gfx}, container ${BionicContainers.forApp(ctx, appId).id}), tanpa proot; log: Download/Wayland-logs/bionic-<waktu>.log")
             spawnDetached(bionic, "TinyApp-$appId")
         } else spawnDetached(appProotScript(ctx, script, killOnExit = false, log = appLog), "TinyApp-$appId")
-        if (bionic != null) bionicProc = proc
+        if (bionic != null) {
+            bionicAppId = appId
+            bionicProc = proc
+        }
         synchronized(appProcs) {
             appProcs.removeAll { !it.isAlive }
             appProcs.add(proc)
