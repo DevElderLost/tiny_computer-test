@@ -16,7 +16,7 @@ Variabel lain (`FEX_*`, `WINEDEBUG`, ...) di env shortcut juga diteruskan.
 ## Jalur grafis
 | Nilai | Cara kerja |
 |---|---|
-| `wayland` (bawaan) | `winewayland.drv` langsung ke compositor; Vulkan lewat wrapper Wayland Winlator-Ludashi (assets `wrapper-wayland.tzst`, KGSL poll + forcesync) di atas Turnip (adrenotools); DXVK/VKD3D. Tanpa wrapper itu, atau dengan `TINY_BIONIC_WLWRAPPER=0` di env shortcut, dipakai adapter bawaan paket DroidDeck. |
+| `wayland` (bawaan) | `winewayland.drv` langsung ke compositor; Vulkan lewat wrapper Wayland Winlator-Ludashi (assets `wrapper-wayland.tzst`, KGSL poll + forcesync) di atas Turnip (adrenotools); DXVK/VKD3D. Tanpa wrapper itu, atau dengan `TINY_BIONIC_WLWRAPPER=0` di env shortcut, dipakai adapter bawaan paket DroidDeck. Registry prefix `HKCU\Software\Wine\Drivers\Graphics=wayland` ditulis otomatis (wajib untuk Proton 9). |
 | `zink` | `winex11.drv` lewat Xwayland `:4`; D3D8-11 lewat WineD3D (OpenGL) di Mesa Zink; D3D12 tetap VKD3D. Game Vulkan-native tidak didukung di mode ini. |
 | `vortek` | Vulkan lewat renderer Vortek yang sudah ada. Butuh klien Vortek **bionic** di `files/bionic/vortek/libvulkan_vortek.so`; ICD Vortek di APK adalah glibc dan tidak bisa dimuat Wine bionic. Tanpa itu, otomatis jatuh ke `wayland`. |
 

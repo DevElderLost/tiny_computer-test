@@ -716,6 +716,35 @@ apply_wincomponents() {
 }
 [ -z "${TINY_BIONIC_CPU_MASK:-}" ] || taskset -p "$TINY_BIONIC_CPU_MASK" $$ || echo "CPU affinity could not be set"
 
+# Driver grafis Wine (HKCU\Software\Wine\Drivers\Graphics). Wine/Proton 9 bawaan hanya mencoba "mac,x11"; winewayland.drv
+# baru masuk daftar bawaan di Wine 10. Di jalur Wayland winex11 dimatikan, jadi tanpa nilai ini tidak ada driver yang
+# dimuat ("The graphics driver is missing") dan program keluar tanpa jendela. Dicek langsung di user.reg supaya prefix
+# yang dibuat ulang tetap ditulisi; penanda .tiny-gfx mencatat bahwa nilai itu buatan kita (dihapus saat pindah ke X11).
+graphics_is_wayland() {
+  awk '/^\[/ { in_drv = index($0, "[Software\\\\Wine\\\\Drivers]") == 1 }
+       in_drv && /^"Graphics"="wayland"/ { found = 1 }
+       END { exit !found }' "$COMPAT/pfx/user.reg" 2>/dev/null
+}
+apply_graphics() {
+  [ -f "$COMPAT/pfx/system.reg" ] || return 0
+  K=$COMPAT/.tiny-gfx
+  if [ "$GFX" = wayland ]; then
+    [ -f "$WLIB/wine/aarch64-unix/winewayland.so" ] || echo "PERINGATAN: winewayland.so tidak ada di $WLIB/wine/aarch64-unix; Proton ini tidak mendukung jalur Wayland"
+    if graphics_is_wayland; then : > "$K"; echo "grafis: registry sudah wayland"; return 0; fi
+    v='"wayland"'
+  else
+    [ -f "$K" ] || return 0
+    v='-'
+  fi
+  printf 'Windows Registry Editor Version 5.00\r\n\r\n[HKEY_CURRENT_USER\\Software\\Wine\\Drivers]\r\n"Graphics"=%s\r\n' "$v" > "$COMPAT/graphics.reg"
+  wine_ regedit /S "$(winpath "$COMPAT/graphics.reg")"
+  n=0
+  while [ $n -lt 120 ] && programs_left; do sleep 1; n=$((n + 1)); done
+  stop_wine
+  if [ "$GFX" = wayland ]; then : > "$K"; else rm -f "$K"; fi
+  echo "grafis: registry Wine Graphics=$v"
+}
+
 # Driver audio Wine di registry prefix (HKCU\Software\Wine\Drivers\Audio): alsa untuk Direct Sound, pulse untuk PulseAudio.
 # Tanpa ini Wine mencoba pulse dahulu dan Direct Sound tidak pernah dipakai. Hanya ditulis ulang bila pilihannya berubah.
 apply_audio() {
@@ -773,6 +802,7 @@ step 90 "Memasang emulator x86"
 apply_emulator
 apply_wincomponents
 apply_startup
+apply_graphics
 apply_audio
 apply_pad
 echo "$(date +%H:%M:%S) prefix siap dipakai"
