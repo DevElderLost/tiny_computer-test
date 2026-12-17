@@ -9,4 +9,9 @@
     <string name="tc_s9a_tool_button">Repair Tool</string>
     <string name="tc_s9a_tutorial_button">Tutorial Link</string>
     <string name="tc_s9a_solution_android14">Please enable developer options in the Settings app (usually by going to About device -> System version -> tap System version 5 times continuously), then find "Stop restricting child processes" in developer options and turn on the switch. The steps to enable Developer Options may vary slightly depending on the device model. For specific methods, you can search online.</string>
+    <string name="tc_sc_tab_general">General</string>
+    <string name="tc_sc_tab_emulation">Emulation</string>
+    <string name="tc_sc_tab_components">Components</string>
+    <string name="tc_sc_tab_environment">Environment</string>
+    <string name="tc_sc_tab_advanced">Advanced</string>
 </resources>

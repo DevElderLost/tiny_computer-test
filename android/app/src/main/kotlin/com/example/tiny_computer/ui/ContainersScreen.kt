@@ -167,7 +167,7 @@ private fun ContainerDetail(id: String, onBack: () -> Unit, onDelete: () -> Unit
         }
         if (isLandscape()) {
             Row(Modifier.fillMaxWidth().weight(1f)) {
-                Column(Modifier.width(172.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(8.dp)) {
+                Column(Modifier.width(148.dp).fillMaxHeight().verticalScroll(rememberScrollState()).padding(8.dp)) {
                     CONTAINER_TABS.forEachIndexed { i, t ->
                         RailTabItem(RailTab(i, t.title, t.icon), i == index) { index = i }
                     }

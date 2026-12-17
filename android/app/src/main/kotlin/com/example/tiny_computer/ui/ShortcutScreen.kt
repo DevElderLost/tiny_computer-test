@@ -1,5 +1,10 @@
 package com.example.tiny_computer.ui
 
+import androidx.compose.material.icons.outlined.Build
+import androidx.compose.material.icons.outlined.Code
+import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Monitor
+import androidx.compose.material.icons.outlined.Tune
 import com.example.tiny_computer.core.BionicWine
 import android.widget.Toast
 import androidx.compose.foundation.clickable
@@ -439,12 +444,17 @@ private const val PREF_ICON_MODE = "shortcutIconMode"
  * Kategori dialog pengaturan aplikasi: rel tab di kiri seperti Pengaturan desktop ([LandscapeTabPane]), isi kategori
  * terpilih di kanan, semuanya tetap di dalam dialog.
  */
-private enum class ShortcutTab(val title: Int, val icon: ImageVector) {
+private enum class ShortcutTab(val title: Int, val icon: ImageVector, val wineOnly: Boolean = false) {
     LAUNCH(R.string.tc_sc_group_launch, Icons.Outlined.PlayArrow),
     DISPLAY(R.string.tc_disp_title, Icons.Outlined.DesktopWindows),
-    GRAPHICS(R.string.tc_set_tab_graphics, Icons.Outlined.Memory),
-    AUDIO(R.string.tc_group_audio, Icons.Outlined.MusicNote),
+    GENERAL(R.string.tc_sc_tab_general, Icons.Outlined.Tune, true),
+    EMULATION(R.string.tc_sc_tab_emulation, Icons.Outlined.Memory, true),
+    GRAPHICS(R.string.tc_set_tab_graphics, Icons.Outlined.Monitor),
+    COMPONENTS(R.string.tc_sc_tab_components, Icons.Outlined.Extension, true),
     CONTROLLER(R.string.tc_nav_controller, Icons.Outlined.SportsEsports),
+    AUDIO(R.string.tc_group_audio, Icons.Outlined.MusicNote),
+    ENVIRONMENT(R.string.tc_sc_tab_environment, Icons.Outlined.Code, true),
+    ADVANCED(R.string.tc_sc_tab_advanced, Icons.Outlined.Build, true),
 }
 
 /** Nama algoritma upscaler (indeks = Cfg.upscaler), sama dengan Pengaturan > Display. */
@@ -497,7 +507,9 @@ private fun AppSettingsDialog(app: DesktopApps.App, onRemoved: () -> Unit, onSho
             }
         }
     }
-    val tab = ShortcutTab.entries[tabIndex.coerceIn(0, ShortcutTab.entries.size - 1)]
+    // tab container bionic hanya untuk .exe; tabIndex = posisi di daftar yang tampil
+    val tabs = ShortcutTab.entries.filter { wineApp || !it.wineOnly }
+    val tab = tabs[tabIndex.coerceIn(0, tabs.size - 1)]
 
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false)) {
         ImmersiveWindow()
@@ -517,8 +529,8 @@ private fun AppSettingsDialog(app: DesktopApps.App, onRemoved: () -> Unit, onSho
                         }
                     }
                     Column(Modifier.weight(1f).verticalScroll(rememberScrollState()).padding(top = 4.dp)) {
-                        ShortcutTab.entries.forEach { t ->
-                            RailTabItem(RailTab(t.ordinal, stringResource(t.title), t.icon), t == tab) { tabIndex = t.ordinal }
+                        tabs.forEachIndexed { i, t ->
+                            RailTabItem(RailTab(i, stringResource(t.title), t.icon), t == tab) { tabIndex = i }
                         }
                     }
                 }
@@ -679,6 +691,22 @@ private fun AppSettingsDialog(app: DesktopApps.App, onRemoved: () -> Unit, onSho
                                         ) { update(s.copy(vulkanMem = it)) }
                                     }
                                 }
+                                ShortcutTab.GENERAL -> {
+                                    // ---- Container Wine bionic (Proton + prefix) untuk program .exe
+                                    DeckGroup("Container Wine bionic", help = "Applies to .exe shortcuts running through bionic Wine. Manage containers in the Containers tab.") {
+                                        val containers = remember { BionicContainers.list(ctx) }
+                                        DeckChoiceRow(
+                                            "Container", null,
+                                            containers.map { it.id to it.name },
+                                            if (containers.any { it.id == s.bionicContainer }) s.bionicContainer else BionicContainers.DEFAULT,
+                                        ) { update(s.copy(bionicContainer = it)) }
+                                    }
+                                    Bionic(BionicSection.GENERAL)
+                                }
+                                ShortcutTab.EMULATION -> Bionic(BionicSection.EMULATION)
+                                ShortcutTab.COMPONENTS -> Bionic(BionicSection.COMPONENTS)
+                                ShortcutTab.ENVIRONMENT -> Bionic(BionicSection.ENVIRONMENT)
+                                ShortcutTab.ADVANCED -> Bionic(BionicSection.ADVANCED)
                                 // Tab Graphics: tiap teknologi punya grup sendiri; pilihan yang saling bentrok dijadikan satu pilihan dan
                                 // setelan milik pilihan yang tidak berlaku disembunyikan (sama dengan Pengaturan desktop). "Default" = ikut Settings.
                                 ShortcutTab.GRAPHICS -> {
@@ -834,17 +862,7 @@ private fun AppSettingsDialog(app: DesktopApps.App, onRemoved: () -> Unit, onSho
 
                                     }
 
-                                    // ---- Container Wine bionic (Proton + prefix) untuk program .exe
-                                    DeckGroup("Container Wine bionic", help = "Applies to .exe shortcuts running through bionic Wine. Manage containers in the Containers tab.") {
-                                        val containers = remember { BionicContainers.list(ctx) }
-                                        DeckChoiceRow(
-                                            "Container", null,
-                                            containers.map { it.id to it.name },
-                                            if (containers.any { it.id == s.bionicContainer }) s.bionicContainer else BionicContainers.DEFAULT,
-                                        ) { update(s.copy(bionicContainer = it)) }
-                                    }
-
-                                    if (wineApp) Bionic(BionicSection.GRAPHICS)
+                                    if (wineApp) Bionic(BionicSection.VIDEO)
 
                                     // ---- Driver tampilan compositor + HDR (dipilih saat compositor dinyalakan)
                                     DeckGroup(stringResource(R.string.tc_gfx_compositor_group), help = stringResource(R.string.tc_sc_compositor_note)) {

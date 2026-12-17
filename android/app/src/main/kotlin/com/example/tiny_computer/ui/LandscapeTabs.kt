@@ -41,6 +41,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
 
 /** Lebar rel kiri lanskap: layar sempit memakai rel lebih ramping supaya panel isi punya ruang (220 dp hanya di layar lebar). */
 @Composable
@@ -179,14 +180,14 @@ internal fun RailTabItem(tab: RailTab, selected: Boolean, onClick: () -> Unit) {
         Modifier.fillMaxWidth().padding(vertical = 2.dp).clip(shape)
             .background(if (selected) colors.surfaceVariant else Color.Transparent, shape)
             .clickable(onClick = onClick)
-            .padding(horizontal = 12.dp, vertical = 9.dp),
+            .padding(horizontal = 10.dp, vertical = 9.dp),
         verticalAlignment = Alignment.CenterVertically,
     ) {
         val tint = if (selected) colors.onSurface else colors.onSurfaceVariant
         Icon(tab.icon, null, tint = tint, modifier = Modifier.size(20.dp))
         Spacer(Modifier.width(11.dp))
         Text(
-            tab.title, style = MaterialTheme.typography.titleSmall, color = tint,
+            tab.title, style = MaterialTheme.typography.titleSmall, fontSize = 12.5.sp, color = tint,
             fontWeight = if (selected) FontWeight.SemiBold else FontWeight.Normal,
             maxLines = 1, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f),
         )

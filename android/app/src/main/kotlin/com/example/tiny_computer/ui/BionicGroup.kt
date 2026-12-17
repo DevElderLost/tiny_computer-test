@@ -81,7 +81,6 @@ fun BionicCoreGroup() {
 /** Bagian setelan yang ditampilkan (dialog Shortcut membaginya per tab). */
 enum class BionicSection {
     /** Semua setelan. */ ALL,
-    /** Semua kecuali audio dan controller (tab Graphics di dialog Shortcut). */ GRAPHICS,
     GENERAL, EMULATION, VIDEO, COMPONENTS, CONTROLLER, AUDIO, ENVIRONMENT, ADVANCED,
 }
 
@@ -91,8 +90,7 @@ enum class BionicSection {
  */
 @Composable
 fun BionicContainerSettings(id: String, onDeleted: () -> Unit, appId: String? = null, section: BionicSection = BionicSection.ALL) {
-    fun show(part: BionicSection) = section == BionicSection.ALL || section == part ||
-        (section == BionicSection.GRAPHICS && part != BionicSection.AUDIO && part != BionicSection.CONTROLLER)
+    fun show(part: BionicSection) = section == BionicSection.ALL || section == part
     val ctx = LocalContext.current
     val scope = rememberCoroutineScope()
     val bc = remember(id, appId) { BionicSettings(id, appId) }

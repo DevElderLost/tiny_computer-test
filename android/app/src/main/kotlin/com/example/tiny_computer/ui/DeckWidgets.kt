@@ -46,6 +46,7 @@ import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.rotate
@@ -185,16 +186,41 @@ fun DeckRow(label: String, hint: String?, control: @Composable () -> Unit) {
     val pal = LocalPalette.current
     var help by remember { mutableStateOf(false) }
     Column(Modifier.fillMaxWidth()) {
-        Row(
-            verticalAlignment = Alignment.CenterVertically,
-            modifier = Modifier.fillMaxWidth().heightIn(min = 54.dp).padding(start = 14.dp, top = 4.dp, bottom = 4.dp),
-        ) {
-            Text(
-                label, fontSize = 15.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground,
-                maxLines = 3, overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f).padding(end = 12.dp),
+        // Label di samping kontrol bila muat; di panel sempit kontrol turun ke bawah label supaya teks tidak terpotong.
+        Layout(
+            modifier = Modifier.fillMaxWidth().heightIn(min = 48.dp).padding(start = 14.dp, top = 4.dp, bottom = 4.dp),
+            content = {
+                Text(label, fontSize = 13.5.sp, lineHeight = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground)
+                Box { control() }
+                Box { if (hint != null) DeckHelpIcon { help = true } else Spacer(Modifier.width(HelpSlot)) }
+            },
+        ) { parts, constraints ->
+            val width = constraints.maxWidth
+            val loose = constraints.copy(minWidth = 0, minHeight = 0)
+            val gap = 12.dp.roundToPx()
+            val helpBox = parts[2].measure(loose)
+            val available = (width - helpBox.width).coerceAtLeast(0)
+            val field = parts[1].measure(loose.copy(maxWidth = available))
+            val needed = maxOf(
+                parts[0].minIntrinsicWidth(constraints.maxHeight),
+                minOf(parts[0].maxIntrinsicWidth(constraints.maxHeight), 130.dp.roundToPx()),
             )
-            control()
-            if (hint != null) DeckHelpIcon { help = true } else Spacer(Modifier.width(HelpSlot))
+            val beside = width - helpBox.width - field.width - gap
+            val stacked = beside < needed
+            val text = parts[0].measure(loose.copy(maxWidth = (if (stacked) available - gap else beside).coerceAtLeast(0)))
+            val top = maxOf(text.height, helpBox.height)
+            val height = (if (stacked) top + field.height else maxOf(top, field.height)).coerceAtLeast(constraints.minHeight)
+            layout(width, height) {
+                if (stacked) {
+                    text.placeRelative(0, (top - text.height) / 2)
+                    helpBox.placeRelative(available, (top - helpBox.height) / 2)
+                    field.placeRelative(0, top)
+                } else {
+                    text.placeRelative(0, (height - text.height) / 2)
+                    field.placeRelative(available - field.width, (height - field.height) / 2)
+                    helpBox.placeRelative(available, (height - helpBox.height) / 2)
+                }
+            }
         }
         Box(Modifier.fillMaxWidth().height(1.dp).background(pal.line))
     }
@@ -239,12 +265,12 @@ fun DeckValueChip(text: String, open: Boolean, onClick: () -> Unit) {
     Row(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceBetween,
-        modifier = Modifier.widthIn(min = 120.dp, max = 200.dp).heightIn(min = 44.dp).clip(shape).background(colors.surfaceVariant)
+        modifier = Modifier.widthIn(min = 120.dp, max = 260.dp).heightIn(min = 40.dp).clip(shape).background(colors.surfaceVariant)
             .border(1.dp, if (open) pal.signal else pal.line2, shape)
             .clickable(onClick = onClick)
             .padding(horizontal = 12.dp, vertical = 8.dp),
     ) {
-        Text(text, fontSize = 13.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, maxLines = 1,
+        Text(text, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground, maxLines = 1,
             overflow = TextOverflow.Ellipsis, modifier = Modifier.weight(1f, fill = false))
         Spacer(Modifier.width(8.dp))
         Text("▾", fontSize = 10.sp, color = colors.onSurfaceVariant, modifier = Modifier.rotate(rot))
