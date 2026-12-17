@@ -208,7 +208,11 @@ private fun TrackPad(
                         val y = (1f - (py / h) * 2f).coerceIn(-1f, 1f)
                         fx = (px / w).coerceIn(0f, 1f)
                         fy = (py / h).coerceIn(0f, 1f)
-                        DeckControls.setPad(right, true, x, y)
+                        // Mode mouse: posisi pad TIDAK dikirim ke laporan hidraw Deck. Pad dilaporkan sebagai posisi absolut
+                        // (-1..1) dan kembali ke 0 (tengah) saat jari diangkat, sehingga program yang membaca pad Deck
+                        // melihat sentuhan baru sebagai lompatan ke tengah. Kursor digerakkan hanya oleh delta jari
+                        // (mouseMove), sentuhan pertama cuma titik acuan, sama dengan moveMouse() DDController Winlator.
+                        if (!asMouse) DeckControls.setPad(right, true, x, y)
                         // evdev: y positif = ke bawah; sedikit area mati di tepi supaya stik bisa penuh
                         if (asStick) pad.setAuxStick(source, stick, (x * 1.15f).coerceIn(-1f, 1f), (-y * 1.15f).coerceIn(-1f, 1f))
                     }
@@ -267,7 +271,7 @@ private fun TrackPad(
                     } else if (longPressed) DeckControls.setClick(right, false)
                     clicking = false
                     touching = false
-                    DeckControls.setPad(right, false)
+                    if (!asMouse) DeckControls.setPad(right, false)
                     pad.clearAuxStick(source)
                 }
             },
