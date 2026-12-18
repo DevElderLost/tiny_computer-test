@@ -3,6 +3,7 @@ package com.example.tiny_computer.ui
 import androidx.compose.material.icons.outlined.Build
 import androidx.compose.material.icons.outlined.Code
 import androidx.compose.material.icons.outlined.Extension
+import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Monitor
 import androidx.compose.material.icons.outlined.Tune
 import com.example.tiny_computer.core.BionicWine
@@ -453,6 +454,7 @@ private enum class ShortcutTab(val title: Int, val icon: ImageVector, val wineOn
     COMPONENTS(R.string.tc_sc_tab_components, Icons.Outlined.Extension, true),
     CONTROLLER(R.string.tc_nav_controller, Icons.Outlined.SportsEsports),
     AUDIO(R.string.tc_group_audio, Icons.Outlined.MusicNote),
+    STORAGE(R.string.tc_sc_tab_storage, Icons.Outlined.Folder, true),
     ENVIRONMENT(R.string.tc_sc_tab_environment, Icons.Outlined.Code, true),
     ADVANCED(R.string.tc_sc_tab_advanced, Icons.Outlined.Build, true),
 }
@@ -713,6 +715,7 @@ private fun AppSettingsDialog(app: DesktopApps.App, onRemoved: () -> Unit, onSho
                                 }
                                 ShortcutTab.EMULATION -> Bionic(BionicSection.EMULATION)
                                 ShortcutTab.COMPONENTS -> Bionic(BionicSection.COMPONENTS)
+                                ShortcutTab.STORAGE -> Bionic(BionicSection.STORAGE)
                                 ShortcutTab.ENVIRONMENT -> Bionic(BionicSection.ENVIRONMENT)
                                 ShortcutTab.ADVANCED -> Bionic(BionicSection.ADVANCED)
                                 // Tab Graphics: tiap teknologi punya grup sendiri; pilihan yang saling bentrok dijadikan satu pilihan dan

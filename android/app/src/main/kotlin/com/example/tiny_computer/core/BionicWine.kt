@@ -423,6 +423,8 @@ object BionicWine {
             env += "WINE_CPU_TOPOLOGY" to "${cores.size}:${bc.cpuList}"
         }
         env += "TINY_BIONIC_STARTUP" to bc.startup
+        // drive tambahan (storage seperti Winlator); env shortcut TINY_BIONIC_DRIVES=... di bawah menimpanya
+        env += "TINY_BIONIC_DRIVES" to BionicDrives.serialize(BionicDrives.parse(bc.drives))
         runCatching { WinComponents.prepare(ctx, bc) }.onFailure { Log.w(TAG, "wincomponents", it) }.getOrNull()
             ?.let { env += "TINY_BIONIC_WINCOMP_DIR" to it.absolutePath }
         if (desktop.isNotEmpty()) env += "TINY_BIONIC_DESKTOP" to desktop

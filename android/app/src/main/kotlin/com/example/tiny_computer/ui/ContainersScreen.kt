@@ -5,6 +5,7 @@ import androidx.compose.material.icons.filled.Code
 import androidx.compose.material.icons.filled.VolumeUp
 import androidx.compose.material.icons.filled.SportsEsports
 import androidx.compose.material.icons.filled.Extension
+import androidx.compose.material.icons.filled.Folder
 import androidx.compose.material.icons.filled.Monitor
 import androidx.compose.material.icons.filled.Memory
 import androidx.compose.material.icons.filled.Tune
@@ -137,6 +138,7 @@ private val CONTAINER_TABS = listOf(
     ContainerTab(BionicSection.COMPONENTS, "Components", Icons.Filled.Extension),
     ContainerTab(BionicSection.CONTROLLER, "Input", Icons.Filled.SportsEsports),
     ContainerTab(BionicSection.AUDIO, "Audio", Icons.Filled.VolumeUp),
+    ContainerTab(BionicSection.STORAGE, "Storage", Icons.Filled.Folder),
     ContainerTab(BionicSection.ENVIRONMENT, "Environment", Icons.Filled.Code),
     ContainerTab(BionicSection.ADVANCED, "Advanced", Icons.Filled.Build),
 )

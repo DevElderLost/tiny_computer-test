@@ -13,5 +13,6 @@
     <string name="tc_sc_tab_emulation">Emulation</string>
     <string name="tc_sc_tab_components">Components</string>
     <string name="tc_sc_tab_environment">Environment</string>
+    <string name="tc_sc_tab_storage">Storage</string>
     <string name="tc_sc_tab_advanced">Advanced</string>
 </resources>

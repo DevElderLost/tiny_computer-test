@@ -85,7 +85,7 @@ fun BionicCoreGroup() {
 /** Bagian setelan yang ditampilkan (dialog Shortcut membaginya per tab). */
 enum class BionicSection {
     /** Semua setelan. */ ALL,
-    GENERAL, EMULATION, VIDEO, COMPONENTS, CONTROLLER, AUDIO, ENVIRONMENT, ADVANCED,
+    GENERAL, EMULATION, VIDEO, COMPONENTS, CONTROLLER, AUDIO, STORAGE, ENVIRONMENT, ADVANCED,
 }
 
 /**
@@ -417,6 +417,9 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit, appId: String? = 
             listOf(0 to "Default") + listOf(20, 30, 40, 60, 80, 120).map { it to "$it ms" },
             audioBuf,
         ) { audioBuf = it; bc.audioBufferMs = it }
+        }
+        if (show(BionicSection.STORAGE)) {
+        BionicDrivesEditor(bc)
         }
         if (show(BionicSection.ENVIRONMENT)) {
         BionicEnvEditor(envVars) { envVars = it; bc.envVars = it }

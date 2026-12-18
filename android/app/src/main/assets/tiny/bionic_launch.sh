@@ -463,12 +463,44 @@ drive_z() {
   rm -f "$z" && ln -s / "$z" && echo "drive z: -> /"
 }
 
+# Drive X: seperti Winlator = folder drive_x di dalam prefix (dosdevices/x: -> ../drive_x) dengan nomor seri Windows "X".
+drive_x() {
+  [ -d "$1/dosdevices" ] || return 0
+  [ -d "$1/drive_x" ] || { mkdir -p "$1/drive_x" && chmod 771 "$1/drive_x" 2>/dev/null; }
+  [ -f "$1/drive_x/.windows-serial" ] || printf '58000000\n' > "$1/drive_x/.windows-serial" 2>/dev/null
+  x=$1/dosdevices/x:
+  [ "$(readlink "$x" 2>/dev/null)" = ../drive_x ] && return 0
+  rm -f "$x" && ln -s ../drive_x "$x" && echo "drive x: -> ../drive_x"
+}
+# Drive tambahan (storage seperti Winlator): TINY_BIONIC_DRIVES="D:/path|F:/path". Link huruf lama (selain c: x: z:) dihapus
+# lalu dibuat ulang dari daftar; tanpa TINY_BIONIC_DRIVES tidak ada yang diubah. Path yang tidak ada dilewati dengan peringatan.
+apply_drives() {
+  [ -d "$1/dosdevices" ] || return 0
+  [ -n "${TINY_BIONIC_DRIVES+x}" ] || return 0
+  for l in "$1"/dosdevices/[a-z]:; do
+    case "$l" in */c:|*/x:|*/z:) continue ;; esac
+    [ -L "$l" ] && rm -f "$l"
+  done
+  printf '%s\n' "$TINY_BIONIC_DRIVES" | tr '|' '\n' | while IFS= read -r e; do
+    [ -n "$e" ] || continue
+    d=$(printf '%s' "${e%%:*}" | tr 'A-Z' 'a-z')
+    p=${e#*:}
+    case "$d" in [a-wy]) ;; *) echo "drive: huruf tidak valid '$e'"; continue ;; esac
+    case "$d" in c) continue ;; esac
+    case "$p" in /*) ;; *) echo "drive $d: path harus absolut ($p)"; continue ;; esac
+    if [ ! -d "$p" ]; then echo "drive $d: folder tidak ada ($p), dilewati"; continue; fi
+    rm -f "$1/dosdevices/$d:" && ln -s "$p" "$1/dosdevices/$d:" && echo "drive $d: -> $p"
+  done
+}
+
 # Status untuk popup progress aplikasi ("persen|teks"); hanya bila TINY_BIONIC_PREPARE_STATUS diberikan.
 step() { [ -z "${TINY_BIONIC_PREPARE_STATUS:-}" ] || printf '%s|%s\n' "$1" "$2" > "$TINY_BIONIC_PREPARE_STATUS" 2>/dev/null; return 0; }
 
 prepare_prefix() {
   P=$COMPAT/pfx
   drive_z "$P"
+  drive_x "$P"
+  apply_drives "$P"
   if [ -f "$P/.tiny-bionic" ] && [ "$(cat "$P/.tiny-bionic")" = "$VERSION" ]; then return 0; fi
   rm -f "$COMPAT/.tiny-emu" # prefix disiapkan ulang: pilihan emulator harus ditulis lagi oleh apply_emulator
   if [ ! -f "$P/system.reg" ]; then
@@ -515,6 +547,8 @@ prepare_prefix() {
   elif [ -d "$U/xuser" ] && [ ! -L "$U/xuser" ] && [ ! -e "$U/steamuser" ]; then ln -s xuser "$U/steamuser"; fi
   [ -e "$P/dosdevices/c:" ] || ln -s ../drive_c "$P/dosdevices/c:"
   [ -e "$P/dosdevices/z:" ] || ln -s / "$P/dosdevices/z:"
+  drive_x "$P"
+  apply_drives "$P"
   echo "$(date +%H:%M:%S) builtin ditautkan; mengimpor desktop.reg"
   step 75 "Mengimpor registry"
   wine_ regedit /S "$(winpath "$TOOL/bionic/desktop.reg")"

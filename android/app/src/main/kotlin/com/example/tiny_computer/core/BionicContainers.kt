@@ -47,6 +47,8 @@ class BionicSettings(val id: String, private val appId: String? = null) {
     /** normal | essential | aggressive */
     var startup by str("bionicStartup", "startup", "normal")
     /** Comma-separated ids of native Windows components. */
+    /** Drive Wine tambahan seperti tab Drives Winlator: `D:/path|F:/path` (lihat [BionicDrives]). Drive X: selalu ada, Z: = seluruh Android. */
+    var drives by str("bionicDrives", "drives", BionicDrives.default())
     /** Dekoder video bawaan Wine (seperti Winlator): gstreamer | ffmpeg (winedmo, WINE_USE_DMO=1). */
     var videoDecoder by str("bionicVideoDecoder", "videoDecoder", "gstreamer")
     /** Dekode perangkat lunak: tanpa DXGI device manager (WINE_DO_NOT_CREATE_DXGI_DEVICE_MANAGER=1), untuk video yang hijau/hitam. */
