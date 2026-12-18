@@ -185,7 +185,9 @@ case "$GFX" in
     unset DISPLAY
     export WAYLAND_DISPLAY=${WAYLAND_DISPLAY:-wayland-0}
     OVR="$OVR;winex11.drv=d"
-    LIBS=$WLIB:$PACK/lib:/system/lib64
+    # $PACK/egl di BELAKANG: hanya melengkapi yang belum ada. winegstreamer.so -> libgstgl-1.0.so.0 -> libGL.so.1 (hanya ada di egl/);
+    # tanpa ini winegstreamer.so gagal dimuat di mode wayland.
+    LIBS=$WLIB:$PACK/lib:/system/lib64:$PACK/egl
     echo "tampilan: Wayland langsung ($RTD/$WAYLAND_DISPLAY)"
     # Loader Vulkan untuk winewayland.drv. Proton impor memakai winewayland.drv bawaan Wine (bukan buatan DroidDeck): ia membuka
     # libvulkan.so lewat dlopen lalu mencari vkCreateWaylandSurfaceKHR dkk. Tanpa loader dengan WSI Wayland di LD_LIBRARY_PATH,
