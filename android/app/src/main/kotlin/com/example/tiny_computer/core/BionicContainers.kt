@@ -46,13 +46,17 @@ class BionicSettings(val id: String, private val appId: String? = null) {
     var cpuList by str("bionicCpuList", "cpuList")
     /** normal | essential | aggressive */
     var startup by str("bionicStartup", "startup", "normal")
-    /** Comma-separated ids of native Windows components. */
     /** Drive Wine tambahan seperti tab Drives Winlator: `D:/path|F:/path` (lihat [BionicDrives]). Drive X: selalu ada, Z: = seluruh Android. */
     var drives by str("bionicDrives", "drives", BionicDrives.default())
+    /** Locale Wine (LC_ALL) seperti Winlator, mis. ja_JP.UTF-8; kosong = bawaan. Lihat [BionicLocale]. */
+    var locale by str("bionicLocale", "locale")
+    /** Font CJK sistem Android dipasang sebagai fallback di prefix supaya teks Mandarin/Jepang/Korea tidak jadi kotak-kotak. */
+    var cjkFonts by bool("bionicCjkFonts", "cjkFonts", true)
     /** Dekoder video bawaan Wine (seperti Winlator): gstreamer | ffmpeg (winedmo, WINE_USE_DMO=1). */
     var videoDecoder by str("bionicVideoDecoder", "videoDecoder", "gstreamer")
     /** Dekode perangkat lunak: tanpa DXGI device manager (WINE_DO_NOT_CREATE_DXGI_DEVICE_MANAGER=1), untuk video yang hijau/hitam. */
     var softwareDecoding by bool("bionicSoftwareDecoding", "softwareDecoding", false)
+    /** Comma-separated ids of native Windows components. */
     var winComponents by str("bionicWinComponents", "winComponents", "direct3d,vcrun2010")
     /** Variabel lingkungan `K=V K=V` (seperti Container Winlator); menimpa bawaan, ditimpa env shortcut. */
     var envVars by str("bionicEnvVars", "envVars", BionicEnv.DEFAULT)

@@ -831,6 +831,90 @@ apply_pad() {
   echo "$want" > "$COMPAT/.tiny-pad"
   echo "pad: registry winebus/DirectInput diperbarui ($want)"
 }
+# Font CJK (font bawaan aplikasi, cadangan font sistem): tanpa ini teks Mandarin/Jepang/Korea tampil sebagai kotak-kotak, karena Wine bionic tidak membawa font CJK dan tidak
+# memakai fontconfig. Font sistem Android (/system/fonts) ditautkan ke C:\windows\Fonts dan didaftarkan di registry, dipasang sebagai
+# FontLink\SystemLink font UI bawaan (Tahoma, MS Shell Dlg, Arial, dst.), dan dipetakan dari nama font Windows Jepang/Korea/Mandarin
+# lewat FontSubstitutes. TINY_BIONIC_CJKFONTS=0 mematikan. Registry hanya ditulis ulang bila daftar font berubah.
+reg_mz() { # string ASCII -> hex(7) UTF-16LE tanpa NUL akhir daftar: "ab" -> 61,00,62,00,00,00,
+  s=$1
+  while [ -n "$s" ]; do
+    c=${s%"${s#?}"}
+    printf '%02x,00,' "'$c"
+    s=${s#?}
+  done
+  printf '00,00,'
+}
+fam_for() { # $1 = pola keluarga font ("CJK JP"); jatuh ke font pertama yang terpasang
+  l=$(grep -iE -m1 "$1" "$COMPAT/fonts.links" | cut -d, -f2-)
+  [ -n "$l" ] || l=$(head -n1 "$COMPAT/fonts.links" | cut -d, -f2-)
+  printf '%s' "$l"
+}
+apply_fonts() {
+  [ "${TINY_BIONIC_CJKFONTS:-1}" = 0 ] && return 0
+  [ -f "$COMPAT/pfx/system.reg" ] || return 0
+  FD=$COMPAT/pfx/drive_c/windows/Fonts
+  LST=$COMPAT/fonts.lst
+  : > "$LST"
+  # 1) font bawaan aplikasi (TINY_BIONIC_CJKFONT_DIR, disalin dari assets/tiny/fonts): sama di semua perangkat
+  if [ -n "${TINY_BIONIC_CJKFONT_DIR:-}" ]; then
+    while IFS='|' read -r f fams; do
+      [ -f "$TINY_BIONIC_CJKFONT_DIR/$f" ] && echo "$TINY_BIONIC_CJKFONT_DIR/$f|$fams" >> "$LST"
+    done <<'EOF'
+NotoSansSC-Regular.otf|Noto Sans SC
+NotoSansKR-Hangul.otf|Noto Sans KR
+EOF
+  fi
+  # 2) cadangan bila font bawaan tidak ada: font CJK sistem Android
+  if [ ! -s "$LST" ]; then
+    SRC=${TINY_BIONIC_FONTDIR:-/system/fonts}
+    while IFS='|' read -r f fams; do
+      [ -f "$SRC/$f" ] && echo "$SRC/$f|$fams" >> "$LST"
+    done <<'EOF'
+NotoSansCJK-Regular.ttc|Noto Sans CJK JP;Noto Sans CJK KR;Noto Sans CJK SC;Noto Sans CJK TC;Noto Sans CJK HK
+NotoSansCJK-VF.otf.ttc|Noto Sans CJK JP;Noto Sans CJK KR;Noto Sans CJK SC;Noto Sans CJK TC;Noto Sans CJK HK
+NotoSansCJKjp-Regular.otf|Noto Sans CJK JP
+NotoSansCJKkr-Regular.otf|Noto Sans CJK KR
+NotoSansCJKsc-Regular.otf|Noto Sans CJK SC
+NotoSansCJKtc-Regular.otf|Noto Sans CJK TC
+DroidSansFallbackFull.ttf|Droid Sans Fallback
+DroidSansFallback.ttf|Droid Sans Fallback
+EOF
+  fi
+  if [ ! -s "$LST" ]; then echo "font cjk: tidak ada font CJK (bawaan aplikasi maupun /system/fonts), dilewati"; return 0; fi
+  mkdir -p "$FD"
+  : > "$COMPAT/fonts.links"
+  while IFS='|' read -r path fams; do
+    f=${path##*/}
+    [ "$(readlink "$FD/$f" 2>/dev/null)" = "$path" ] || { rm -f "$FD/$f"; ln -s "$path" "$FD/$f"; }
+    printf '%s\n' "$fams" | tr ';' '\n' | while read -r fam; do echo "$f,$fam" >> "$COMPAT/fonts.links"; done
+  done < "$LST"
+  sig="v2:$(cut -d'|' -f1 "$LST" | tr '\n' ',')"
+  [ "$(cat "$COMPAT/pfx/.tiny-fonts" 2>/dev/null)" = "$sig" ] && { echo "font cjk: registry sudah $sig"; return 0; }
+  LINKS=
+  while read -r e; do LINKS="$LINKS$(reg_mz "$e")"; done < "$COMPAT/fonts.links"
+  JP=$(fam_for 'CJK JP|Noto Sans SC'); KR=$(fam_for 'CJK KR|Noto Sans KR'); SC=$(fam_for 'CJK SC|Noto Sans SC'); TC=$(fam_for 'CJK TC|Noto Sans SC')
+  {
+    printf 'Windows Registry Editor Version 5.00\r\n\r\n'
+    printf '[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows NT\\CurrentVersion\\Fonts]\r\n'
+    while IFS='|' read -r path fams; do f=${path##*/}; printf '"%s (TrueType)"="%s"\r\n' "${f%.*}" "$f"; done < "$LST"
+    printf '\r\n[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows NT\\CurrentVersion\\FontLink\\SystemLink]\r\n'
+    for n in 'Tahoma' 'MS Shell Dlg' 'MS Shell Dlg 2' 'MS Sans Serif' 'Microsoft Sans Serif' 'Segoe UI' 'Arial' 'Verdana' 'Times New Roman' \
+             'Courier New' 'Lucida Console' 'Lucida Sans Unicode' 'Georgia' 'Trebuchet MS' 'Calibri' 'Consolas'; do
+      printf '"%s"=hex(7):%s00,00\r\n' "$n" "$LINKS"
+    done
+    printf '\r\n[HKEY_LOCAL_MACHINE\\Software\\Microsoft\\Windows NT\\CurrentVersion\\FontSubstitutes]\r\n'
+    for n in 'MS Gothic' 'MS PGothic' 'MS UI Gothic' 'MS Mincho' 'MS PMincho' 'Meiryo' 'Meiryo UI' 'Yu Gothic' 'Yu Mincho'; do printf '"%s"="%s"\r\n' "$n" "$JP"; done
+    for n in 'Gulim' 'GulimChe' 'Dotum' 'DotumChe' 'Batang' 'BatangChe' 'Gungsuh' 'Malgun Gothic'; do printf '"%s"="%s"\r\n' "$n" "$KR"; done
+    for n in 'SimSun' 'NSimSun' 'SimHei' 'KaiTi' 'FangSong' 'Microsoft YaHei' 'Microsoft YaHei UI'; do printf '"%s"="%s"\r\n' "$n" "$SC"; done
+    for n in 'MingLiU' 'PMingLiU' 'MingLiU_HKSCS' 'Microsoft JhengHei' 'Microsoft JhengHei UI'; do printf '"%s"="%s"\r\n' "$n" "$TC"; done
+  } > "$COMPAT/fonts.reg"
+  wine_ regedit /S "$(winpath "$COMPAT/fonts.reg")"
+  n=0
+  while [ $n -lt 120 ] && programs_left; do sleep 1; n=$((n + 1)); done
+  stop_wine
+  echo "$sig" > "$COMPAT/pfx/.tiny-fonts"
+  echo "font cjk: $(cut -d'|' -f1 "$LST" | tr '\n' ' ')terpasang; JP=$JP KR=$KR SC=$SC TC=$TC"
+}
 echo "$(date +%H:%M:%S) menyiapkan prefix"
 step 5 "Memeriksa prefix"
 prepare_prefix
@@ -841,6 +925,7 @@ apply_startup
 apply_graphics
 apply_audio
 apply_pad
+apply_fonts
 echo "$(date +%H:%M:%S) prefix siap dipakai"
 # Pekerjaan pemasangan komponen Windows (dari aplikasi, lihat WinInstaller): skrip dibuat aplikasi, memakai wine_/winpath/programs_left
 if [ -n "${TINY_BIONIC_JOB:-}" ] && [ -f "$TINY_BIONIC_JOB" ]; then

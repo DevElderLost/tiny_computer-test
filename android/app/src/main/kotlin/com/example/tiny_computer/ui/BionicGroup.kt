@@ -21,6 +21,7 @@ import androidx.compose.ui.platform.LocalContext
 import com.example.tiny_computer.core.BionicContainers
 import com.example.tiny_computer.core.BionicFex
 import com.example.tiny_computer.core.BionicImport
+import com.example.tiny_computer.core.BionicLocale
 import com.example.tiny_computer.core.BionicSettings
 import com.example.tiny_computer.core.BionicWine
 import com.example.tiny_computer.core.Cfg
@@ -142,6 +143,8 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit, appId: String? = 
     var startup by remember { mutableStateOf(bc.startup) }
     var winComp by remember { mutableStateOf(bc.winComponents) }
     var videoDec by remember { mutableStateOf(bc.videoDecoder) }
+    var localeSel by remember(id) { mutableStateOf(BionicLocale.normalize(bc.locale)) }
+    var cjkFonts by remember(id) { mutableStateOf(bc.cjkFonts) }
     var softDec by remember { mutableStateOf(bc.softwareDecoding) }
     var catQuery by remember { mutableStateOf("") }
     var envVars by remember { mutableStateOf(bc.envVars) }
@@ -197,6 +200,17 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit, appId: String? = 
                 "Proton", "Proton used by this container (imported packages are shared by all containers; the prefix belongs to the container).",
                 listOf("" to if (bundledWine) "DroidDeck default (old package)" else "— not selected —") + wines.map { it to it }, wineSel,
             ) { wineSel = it; bc.wineImport = it }
+            DeckChoiceRow(
+                "Locale (LC_ALL)",
+                "Wine locale, like Winlator. Japanese, Korean and Chinese locales select the matching ANSI code page for non-Unicode games.",
+                listOf("" to "Default") + BionicLocale.LIST.map { "$it.UTF-8" to it },
+                localeSel,
+            ) { localeSel = it; bc.locale = it }
+            DeckToggleRow(
+                "CJK font fallback",
+                "Links the Android system CJK font into the prefix so Chinese, Japanese and Korean text is not drawn as boxes. Applies on the next launch.",
+                cjkFonts,
+            ) { cjkFonts = it; bc.cjkFonts = it }
         }
         if (show(BionicSection.EMULATION)) {
             DeckChoiceRow(

@@ -423,6 +423,10 @@ object BionicWine {
             env += "WINE_CPU_TOPOLOGY" to "${cores.size}:${bc.cpuList}"
         }
         env += "TINY_BIONIC_STARTUP" to bc.startup
+        // locale Wine seperti Winlator (LC_ALL); variabel LC_ALL di editor Environment tetap menimpanya (envPairs di bawah)
+        BionicLocale.normalize(bc.locale).takeIf { it.isNotEmpty() }?.let { env += "LC_ALL" to it }
+        env += "TINY_BIONIC_CJKFONTS" to if (bc.cjkFonts) "1" else "0"
+        if (bc.cjkFonts) BionicFonts.install(ctx)?.let { env += "TINY_BIONIC_CJKFONT_DIR" to it.absolutePath }
         // drive tambahan (storage seperti Winlator); env shortcut TINY_BIONIC_DRIVES=... di bawah menimpanya
         env += "TINY_BIONIC_DRIVES" to BionicDrives.serialize(BionicDrives.parse(bc.drives))
         runCatching { WinComponents.prepare(ctx, bc) }.onFailure { Log.w(TAG, "wincomponents", it) }.getOrNull()
