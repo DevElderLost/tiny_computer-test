@@ -91,7 +91,6 @@ import com.example.tiny_computer.core.CustomScripts
 import com.example.tiny_computer.core.Launcher
 import com.example.tiny_computer.core.NavRequest
 import com.example.tiny_computer.core.TaskProgress
-import com.example.tiny_computer.core.BionicWine
 import com.example.tiny_computer.core.Startup
 import com.example.tiny_computer.core.SystemImport
 import com.example.tiny_computer.core.TermSessions
@@ -163,13 +162,8 @@ fun TinyApp() {
         if (TaskProgress.active) {
             if (TaskProgress.tag != TaskProgress.PREFIX) Toast.makeText(ctx, "Wait until ${TaskProgress.title} finishes", Toast.LENGTH_SHORT).show()
         } else {
-            Thread({
-                val bionic = runCatching { BionicWine.isBionicApp(ctx, id) }.getOrDefault(false)
-                if (bionic) runCatching { BionicWine.preparePrefix(ctx, id) }
-                android.os.Handler(android.os.Looper.getMainLooper()).post {
-                    ctx.startActivity(Intent(ctx, DisplayActivity::class.java).putExtra(DisplayActivity.EXTRA_APP, id))
-                }
-            }, "tiny-open-app").start()
+            // persiapan prefix Wine bionic ikut tampil di layar progres aplikasi (DisplayActivity), satu overlay dengan startup
+            ctx.startActivity(Intent(ctx, DisplayActivity::class.java).putExtra(DisplayActivity.EXTRA_APP, id))
         }
     }
     val requestApp: (String) -> Unit = { id ->
@@ -268,10 +262,9 @@ fun TinyApp() {
         AppImageInstaller.stopWatchingRemove(id)
     }
     // jangan keluar dari aplikasi di tengah pemasangan
-    val preparing = TaskProgress.active && TaskProgress.shown && TaskProgress.tag == TaskProgress.PREFIX
-    BackHandler(enabled = phase == Startup.Phase.RUNNING || preparing) {}
+    BackHandler(enabled = phase == Startup.Phase.RUNNING) {}
     // Pengaturan: dibuka dari ikon roda gigi di samping Open desktop, tampil di area isi dengan rel navigasi tetap terlihat
-    BackHandler(enabled = showSettings && phase != Startup.Phase.RUNNING && !preparing) { showSettings = false }
+    BackHandler(enabled = showSettings && phase != Startup.Phase.RUNNING) { showSettings = false }
 
     Box(Modifier.fillMaxSize()) {
         TinyShell(
@@ -280,7 +273,6 @@ fun TinyApp() {
             homeTab, { homeTab = it; showSettings = false },
         )
         if (phase == Startup.Phase.RUNNING || phase == Startup.Phase.FAILED) StartupOverlay(onClose = { Startup.dismiss() })
-        if (preparing) PrefixProgressOverlay()
     }
 }
 

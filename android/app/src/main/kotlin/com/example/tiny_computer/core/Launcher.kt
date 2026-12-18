@@ -1470,6 +1470,11 @@ fi
 
     private fun launchAppLocked(ctx: Context, appId: String) {
         val myEpoch = epoch
+        // Wine bionic: prefix disiapkan DI SINI, sebagai tahap pertama layar progres yang sama dengan startup
+        // (AppProgressOverlay membaca persen dari TaskProgress), bukan layar progres sendiri sebelum layar aplikasi dibuka.
+        if (runCatching { BionicWine.isBionicApp(ctx, appId) }.getOrDefault(false)) {
+            runCatching { BionicWine.preparePrefix(ctx, appId) }.onFailure { Log.w("Launcher", "persiapan prefix $appId", it) }
+        }
         // Pengaturan Display server berubah sejak sesi ini dimulai dan tidak ada aplikasi yang berjalan: buang sesi lama
         // dulu supaya aplikasi ini memakai server yang dipilih sekarang, bukan server lama yang terkunci.
         val staleGone = ArrayList<Int>()

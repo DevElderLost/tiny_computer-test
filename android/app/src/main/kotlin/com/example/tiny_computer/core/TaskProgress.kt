@@ -13,7 +13,7 @@ import kotlinx.coroutines.launch
 
 /**
  * Status satu tugas panjang (impor Proton/DXVK/FEX, menyiapkan prefix), ditampilkan di dalam layar (bukan popup):
- * persiapan prefix memakai layar progres tiny ([com.example.tiny_computer.ui.PrefixProgressOverlay]), impor tampil sebagai
+ * persiapan prefix tampil sebagai tahap pertama layar progres aplikasi ([com.example.tiny_computer.ui.AppProgressOverlay]), impor tampil sebagai
  * baris di layar Components. Satu tugas aktif sekaligus. [percent] < 0 = tak tentu.
  * [shown] baru true setelah [delayMs] supaya tugas yang selesai seketika tidak berkedip.
  */
