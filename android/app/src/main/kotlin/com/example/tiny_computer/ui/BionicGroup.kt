@@ -13,6 +13,7 @@ import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -447,33 +448,38 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit, appId: String? = 
 }
 
 
-/** Komponen Windows yang diunduh dari katalog (Visual C++, LAV Filters, DirectX, .NET, ...) dan dipasang di dalam prefix. */
+/**
+ * Komponen Windows yang diunduh dari katalog (Visual C++, LAV Filters, DirectX, .NET, ...) dan dipasang di dalam prefix.
+ * Daftarnya tidak lagi tampil di halaman: satu tombol membuka dialog [WinCatalogDialog] berisi daftar komponen.
+ */
 @Composable
 private fun WinCatalogGroup(bc: BionicSettings, query: String, onQuery: (String) -> Unit) {
     val ctx = LocalContext.current.applicationContext
     val catalog by produceState(WinCatalog.items) { value = withContext(Dispatchers.IO) { runCatching { WinCatalog.load(ctx) }.getOrDefault(WinCatalog.items) } }
     val list = remember(catalog) { WinCatalog.installable() }
-    val installed = remember(TaskProgress.finished, bc.id) { WinInstaller.installed(ctx, bc) }
-    val mine = TaskProgress.tag == WinInstaller.TAG
-    DeckNote("Download components (installed inside this container's prefix, shared by all its games)")
-    if (mine && TaskProgress.active) {
-        val p = TaskProgress.percent
-        DeckInfoRow(TaskProgress.step.ifEmpty { TaskProgress.title }, if (p in 0..100) "$p%" else "…")
-    } else if (mine) {
-        TaskProgress.error?.let { DeckNote("Failed: $it") }
-    }
-    if (list.isEmpty()) {
-        DeckNote(if (catalog.isEmpty()) "Loading the component catalog… (needs a connection the first time)" else "Nothing installable in the catalog.")
-        return
-    }
-    DeckTextRow("Search", query) { onQuery(it.trim()) }
-    val shown = list.filter { query.isEmpty() || it.name.contains(query, true) || it.description.contains(query, true) }
-    shown.take(40).forEach { c ->
-        val have = c.name in installed
-        DeckActionRow(c.name, c.description, if (have) "Reinstall" else "Install") {
+    var rev by remember { mutableIntStateOf(0) }
+    val installed = remember(TaskProgress.finished, bc.id, rev) { WinInstaller.installed(ctx, bc) }
+    var open by remember { mutableStateOf(false) }
+    // progres tetap terlihat di halaman saat dialog ditutup
+    WinInstallProgress()
+    DeckActionRow(
+        "Download components",
+        "Installed inside this container's prefix, shared by all its games. Uninstall only removes the installed mark " +
+            "(files already copied stay in the prefix); use Reset prefix to clean it fully.",
+        if (list.isEmpty()) "Open" else "${list.count { it.name in installed }}/${list.size}",
+    ) { open = true }
+    if (open) WinCatalogDialog(
+        list = list, emptyNote = if (catalog.isEmpty()) "Loading the component catalog… (needs a connection the first time)" else "Nothing installable in the catalog.",
+        installed = installed, query = query, onQuery = onQuery,
+        onInstall = { c ->
             val started = TaskProgress.launch(WinInstaller.TAG, "Installing ${c.name}") { WinInstaller.install(ctx, bc, c) }
             if (!started) Toast.makeText(ctx, "Wait until ${TaskProgress.title} finishes", Toast.LENGTH_SHORT).show()
-        }
-    }
-    if (shown.size > 40) DeckNote("${shown.size - 40} more: narrow the search")
+        },
+        onUninstall = { c ->
+            if (TaskProgress.active) Toast.makeText(ctx, "Wait until ${TaskProgress.title} finishes", Toast.LENGTH_SHORT).show()
+            else if (WinInstaller.uninstall(ctx, bc, c.name)) rev++
+            else Toast.makeText(ctx, "Cannot uninstall ${c.name}", Toast.LENGTH_SHORT).show()
+        },
+        onDismiss = { open = false },
+    )
 }

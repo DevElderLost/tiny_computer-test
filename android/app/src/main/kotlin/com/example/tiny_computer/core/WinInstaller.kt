@@ -19,6 +19,20 @@ object WinInstaller {
     fun installed(ctx: Context, bc: BionicSettings): Set<String> =
         runCatching { File(BionicContainers.compatDir(ctx, bc), DB).readLines().map { it.trim() }.filter { it.isNotEmpty() }.toSet() }.getOrDefault(emptySet())
 
+    /**
+     * Melepas [name] dari daftar komponen terpasang container (penanda [DB]) sehingga bisa dipasang ulang dari awal.
+     * Berkas yang sudah disalin ke prefix tidak dihapus: tidak ada langkah balik yang aman untuk installer .exe/.msi;
+     * "Reset prefix" membersihkan semuanya. Mengembalikan false bila berkas penanda tidak bisa ditulis.
+     */
+    fun uninstall(ctx: Context, bc: BionicSettings, name: String): Boolean = runCatching {
+        val f = File(BionicContainers.compatDir(ctx, bc), DB)
+        if (f.isFile) {
+            val keep = f.readLines().map { it.trim() }.filter { it.isNotEmpty() && it != name }
+            f.writeText(if (keep.isEmpty()) "" else keep.joinToString("\n") + "\n")
+        }
+        true
+    }.getOrDefault(false)
+
     private fun q(s: String) = "'" + s.replace("'", "'\\''") + "'"
 
     /** Dipanggil dari thread latar (lewat [TaskProgress.launch]); melempar bila gagal. */
