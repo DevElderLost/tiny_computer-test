@@ -110,8 +110,8 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit, appId: String? = 
 
     var wineSel by remember { mutableStateOf(bc.wineImport) }
     var fexSel by remember { mutableStateOf(bc.fexImport) }
-    var fexPreset by remember { mutableStateOf(bc.fexPreset) }
-    var fexOpts by remember(id) { mutableStateOf(BionicFex.custom(bc)) }
+    // id preset lama (stability/compat/performance/custom) dipindah ke id baru sekali saat layar dibuka
+    var fexPreset by remember { mutableStateOf(BionicFex.migrate(bc)) }
     var rev by remember { mutableStateOf(0) }
     var note by remember { mutableStateOf<String?>(null) }
     val wines = remember(rev) { BionicImport.wineList(ctx) }
@@ -218,25 +218,7 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit, appId: String? = 
                 "FEX", "Overwrites libarm64ecfex.dll and libwow64fex.dll.",
                 listOf("" to if (bundledWine) "Default" else "None (use another emulator)") + fexes.map { it to it }, fexSel,
             ) { fexSel = it; bc.fexImport = it }
-            DeckChoiceRow(
-                "Preset FEX",
-                "Stable/Compatible: full TSO, safest but slow. Fast: TSO off, multithreaded games may crash or hang. " +
-                    "FEX_* in the shortcut env still takes priority.",
-                BionicFex.CHOICES, fexPreset,
-            ) { fexPreset = it; bc.fexPreset = it }
-            if (fexPreset == "custom") {
-                fun set(o: BionicFex.Opts) { fexOpts = o; BionicFex.saveCustom(bc, o) }
-                DeckToggleRow("TSO", "x86 memory ordering (FEX_TSOENABLED). The biggest cost on CPUs without LSE.", fexOpts.tso) { set(fexOpts.copy(tso = it)) }
-                DeckToggleRow("TSO vektor", "FEX_VECTORTSOENABLED", fexOpts.vectorTso) { set(fexOpts.copy(vectorTso = it)) }
-                DeckToggleRow("TSO memcpy/memset", "FEX_MEMCPYSETTSOENABLED", fexOpts.memcpyTso) { set(fexOpts.copy(memcpyTso = it)) }
-                DeckToggleRow("Half-barrier TSO", "FEX_HALFBARRIERTSOENABLED", fexOpts.halfBarrier) { set(fexOpts.copy(halfBarrier = it)) }
-                DeckToggleRow("Reduced x87 precision", "Faster; some older games need full precision (FEX_X87REDUCEDPRECISION).", fexOpts.x87Reduced) { set(fexOpts.copy(x87Reduced = it)) }
-                DeckToggleRow("Multiblock", "Merges code blocks during JIT (FEX_MULTIBLOCK).", fexOpts.multiblock) { set(fexOpts.copy(multiblock = it)) }
-                DeckChoiceRow(
-                    "Max instructions per block", "Smaller = more stable, larger = faster (FEX_MAXINST).",
-                    BionicFex.MAX_INST.map { it to it.toString() }, fexOpts.maxInst,
-                ) { set(fexOpts.copy(maxInst = it)) }
-            }
+            FexPresetRows(fexPreset) { fexPreset = it; bc.fexPreset = it }
         }
         if (show(BionicSection.VIDEO)) {
             DeckChoiceRow(
