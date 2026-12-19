@@ -268,13 +268,12 @@ fun BionicContainerSettings(id: String, onDeleted: () -> Unit, appId: String? = 
             val cores = cpu.split(',').mapNotNull { it.toIntOrNull() }.toSet()
                 .ifEmpty { (0 until Runtime.getRuntime().availableProcessors()).toSet() }
             DeckNote("CPU cores")
-            for (i in 0 until Runtime.getRuntime().availableProcessors()) {
-                DeckToggleRow("CPU $i", null, i in cores) { on ->
-                    val next = if (on) cores + i else cores - i
-                    if (next.isNotEmpty()) {
-                        cpu = if (next.size == Runtime.getRuntime().availableProcessors()) "" else next.sorted().joinToString(",")
-                        bc.cpuList = cpu
-                    }
+            val cpuCount = Runtime.getRuntime().availableProcessors()
+            DeckCoreChips(cpuCount, cores) { i, on ->
+                val next = if (on) cores + i else cores - i
+                if (next.isNotEmpty()) {
+                    cpu = if (next.size == cpuCount) "" else next.sorted().joinToString(",")
+                    bc.cpuList = cpu
                 }
             }
             DeckChoiceRow(
