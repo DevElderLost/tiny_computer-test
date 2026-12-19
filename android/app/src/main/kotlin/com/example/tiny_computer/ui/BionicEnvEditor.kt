@@ -155,6 +155,7 @@ private fun EnvDropdown(label: String, selected: String, options: List<String>, 
             Icon(Icons.Outlined.KeyboardArrowDown, null, tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         DropdownMenu(open, { open = false }, Modifier.heightIn(max = 360.dp)) {
+            ImmersiveWindow()
             options.forEach { option ->
                 DropdownMenuItem(text = { Text(option) }, onClick = { open = false; onPick(option) })
             }

@@ -119,7 +119,7 @@ fun ContainersScreen(onRunApp: (String) -> Unit = {}) {
     confirmDelete?.let { c ->
         AlertDialog(
             onDismissRequest = { confirmDelete = null },
-            title = { Text("Delete container?") },
+            title = { ImmersiveWindow(); Text("Delete container?") },
             text = { Text("Container \"${c.name}\" and its Wine prefix (game data in the prefix) will be deleted. This cannot be undone.") },
             confirmButton = {
                 TextButton(onClick = { BionicContainers.delete(ctx, c.id); confirmDelete = null; selected = null; rev++ }) { Text("Delete") }

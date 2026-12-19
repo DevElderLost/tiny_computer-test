@@ -160,7 +160,7 @@ private fun ConfirmDeleteScriptDialog(name: String, onDismiss: () -> Unit, onCon
     AlertDialog(
         onDismissRequest = onDismiss,
         containerColor = colors.surface,
-        title = { Text(stringResource(R.string.tc_cs_delete_title), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground) },
+        title = { ImmersiveWindow(); Text(stringResource(R.string.tc_cs_delete_title), fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground) },
         text = { Text(stringResource(R.string.tc_cs_delete_body, name), fontSize = 14.sp, color = colors.onSurfaceVariant) },
         confirmButton = { TextButton(onClick = onConfirm) { Text(stringResource(R.string.tc_cs_delete), color = pal.signal) } },
         dismissButton = { TextButton(onClick = onDismiss) { Text(stringResource(R.string.tc_btn_cancel), color = pal.signal) } },
@@ -187,6 +187,7 @@ private fun CustomScriptDialog(
     val shape = RoundedCornerShape(20.dp)
     val maxH = (LocalConfiguration.current.screenHeightDp * 0.9f).dp
     Dialog(onDismissRequest = onDismiss, properties = DialogProperties(usePlatformDefaultWidth = false, dismissOnClickOutside = false)) {
+        ImmersiveWindow()
         Box(Modifier.fillMaxSize().imePadding().padding(vertical = 8.dp), contentAlignment = Alignment.Center) {
             Column(
                 Modifier.widthIn(max = 560.dp).fillMaxWidth(0.92f).heightIn(max = maxH)

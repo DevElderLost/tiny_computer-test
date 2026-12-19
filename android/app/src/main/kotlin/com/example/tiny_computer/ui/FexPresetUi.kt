@@ -162,7 +162,7 @@ fun FexPresetRows(selected: String, onSelected: (String) -> Unit) {
         AlertDialog(
             onDismissRequest = { confirmRemove = null },
             containerColor = colors.surface,
-            title = { Text("Delete preset", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground) },
+            title = { ImmersiveWindow(); Text("Delete preset", fontSize = 17.sp, fontWeight = FontWeight.SemiBold, color = colors.onBackground) },
             text = { Text("Do you want to remove this preset?", fontSize = 14.sp, color = colors.onSurfaceVariant) },
             confirmButton = {
                 TextButton(onClick = {

@@ -136,6 +136,7 @@ private fun DriveRow(
                 Icon(Icons.Outlined.KeyboardArrowDown, null, Modifier.size(18.dp), tint = colors.onSurfaceVariant)
             }
             DropdownMenu(menu, { menu = false }) {
+                ImmersiveWindow()
                 letters.forEach { l -> DropdownMenuItem(text = { Text("$l:") }, onClick = { menu = false; onLetter(l) }) }
             }
         }
