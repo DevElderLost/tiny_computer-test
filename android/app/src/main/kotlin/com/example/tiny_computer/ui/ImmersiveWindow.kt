@@ -1,8 +1,6 @@
 package com.example.tiny_computer.ui
 
-import android.app.Activity
 import android.content.Context
-import android.content.ContextWrapper
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -62,15 +60,6 @@ private object ImmersiveHosts {
     fun push(w: Window) { dialogs += w }
     fun remove(w: Window) { dialogs.remove(w) }
     fun top(): Window? = dialogs.lastOrNull()
-}
-
-private fun Context.findActivity(): Activity? {
-    var c: Context? = this
-    while (c is ContextWrapper) {
-        if (c is Activity) return c
-        c = c.baseContext
-    }
-    return null
 }
 
 private fun hideBars(window: Window?) {
